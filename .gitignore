@@ -1,4 +1,6 @@
 .next
+.next-review
+.next-preview
 node_modules
 .pnpm-store
 out

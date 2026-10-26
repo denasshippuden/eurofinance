@@ -16,6 +16,7 @@ import { formatDate, formatMoney, parseAmount, toInputDate } from "@/lib/format"
 import { useFinance } from "@/components/providers/finance-provider";
 import { useStark } from "@/components/providers/stark-provider";
 import { getVisibleWalletUsers } from "@/lib/users";
+import { getSelectedWalletStorageKey } from "@/lib/use-url-transaction-filters";
 import type { Currency, RecurringExpense, RecurringExpenseDraft, RecurringExpenseStatus } from "@/lib/types";
 
 type StatusFilter = RecurringExpenseStatus | "all";
@@ -88,10 +89,14 @@ export default function FixedExpensesPage() {
   } = useFinance();
   const { markRecurringExpensesReviewed } = useStark();
   const visibleWalletUsers = getVisibleWalletUsers(profile, walletUsers);
+  function getInitialWalletUserId() {
+    const stored = typeof window === "undefined" ? null : window.localStorage.getItem(getSelectedWalletStorageKey(profile.id));
+    return visibleWalletUsers.some((user) => user.id === stored) ? stored! : visibleWalletUsers[0]?.id ?? profile.appUserId;
+  }
   const [items, setItems] = useState(recurringExpenses);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
   const [editing, setEditing] = useState<RecurringExpense | null>(null);
-  const [form, setForm] = useState<FormState>(() => createInitialState(profile.defaultCurrency, visibleWalletUsers[0]?.id ?? profile.appUserId));
+  const [form, setForm] = useState<FormState>(() => createInitialState(profile.defaultCurrency, getInitialWalletUserId()));
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -106,7 +111,21 @@ export default function FixedExpensesPage() {
     void ensureRecurringExpensesForMonth(getBusinessMonthKey()).catch(() => undefined);
   }, [ensureRecurringExpensesForMonth, listRecurringExpenses, markRecurringExpensesReviewed]);
 
+  useEffect(() => {
+    setForm((current) => {
+      if (visibleWalletUsers.some((user) => user.id === current.walletUserId)) {
+        return current;
+      }
+
+      return { ...current, walletUserId: getInitialWalletUserId() };
+    });
+  }, [profile.id, visibleWalletUsers]);
+
   function updateField<Key extends keyof FormState>(key: Key, value: FormState[Key]) {
+    if (key === "walletUserId" && typeof value === "string") {
+      window.localStorage.setItem(getSelectedWalletStorageKey(profile.id), value);
+    }
+
     setForm((current) => ({ ...current, [key]: value }));
   }
 
@@ -118,7 +137,7 @@ export default function FixedExpensesPage() {
 
   function resetForm() {
     setEditing(null);
-    setForm(createInitialState(profile.defaultCurrency, visibleWalletUsers[0]?.id ?? profile.appUserId));
+    setForm(createInitialState(profile.defaultCurrency, getInitialWalletUserId()));
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {

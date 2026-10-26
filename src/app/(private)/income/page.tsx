@@ -15,10 +15,10 @@ import type { Transaction } from "@/lib/types";
 export default function IncomePage() {
   const { listTransactions, profile, walletUsers } = useFinance();
   const [editing, setEditing] = useState<Transaction | null>(null);
-  const { filters, setFilters, commitFilters } = useUrlTransactionFilters();
   const [income, setIncome] = useState<Transaction[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const visibleWalletUsers = getVisibleWalletUsers(profile, walletUsers);
+  const { filters, setFilters, commitFilters } = useUrlTransactionFilters(profile.id, visibleWalletUsers, true);
   const walletLabel = filters.walletUserId === "all" ? "Grupo completo" : visibleWalletUsers.find((user) => user.id === filters.walletUserId)?.name;
 
   async function reloadIncome(nextFilters = filters) {

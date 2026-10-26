@@ -1,16 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { CheckCircle2, Circle, Lock, Target, Trophy } from "lucide-react";
-import { useFinance } from "@/components/providers/finance-provider";
+import { useState } from "react";
+import { CheckCircle2, Circle, Target, Trophy } from "lucide-react";
 import { useStark } from "@/components/providers/stark-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { getBusinessMonthKey } from "@/lib/date-period";
-import { getMonthlySummary } from "@/lib/finance";
-import { buildAutomaticStarkMissions } from "@/lib/stark/missions";
 import type { StarkMission, StarkMissionStatus } from "@/lib/stark/types";
 
 type MissionFilter = "active" | "completed";
@@ -62,49 +58,10 @@ function MissionCard({ mission, onClaim }: { mission: StarkMission; onClaim?: (m
 
 export default function MissionsPage() {
   const { activeMissions, claimMissionReward } = useStark();
-  const { profile, walletUsers, transactions, recurringExpenses } = useFinance();
   const [filter, setFilter] = useState<MissionFilter>("active");
   const visibleMissions = activeMissions.filter((mission) =>
     filter === "active" ? mission.status !== "claimed" : mission.status === "claimed"
   );
-
-  const groupSummary = useMemo(() => {
-    if (profile.role !== "master") {
-      return [];
-    }
-
-    const monthKey = getBusinessMonthKey();
-
-    return walletUsers.map((walletUser) => {
-      const walletTransactions = transactions.filter((transaction) => transaction.walletUserId === walletUser.id);
-      const monthly = getMonthlySummary(walletTransactions, profile.defaultCurrency);
-      const missions = buildAutomaticStarkMissions(
-        {
-          groupId: profile.groupId,
-          userId: walletUser.id,
-          monthKey,
-          monthlyIncome: monthly.income,
-          monthlyExpenses: monthly.expenses,
-          transactionCount: walletTransactions.length,
-          hasRecentTransactions: walletTransactions.some((transaction) => {
-            const age = Date.now() - new Date(`${transaction.date}T00:00:00`).getTime();
-            return age >= 0 && age <= 7 * 86400000;
-          }),
-          hasWorkHoursThisMonth: walletUser.id === profile.appUserId && activeMissions.some((mission) => mission.type === "completeWorkHours" && mission.progress > 0),
-          hasReviewedMonthlySummary: walletUser.id === profile.appUserId && activeMissions.some((mission) => mission.type === "checkMonthlySummary" && mission.progress > 0),
-          hasRecurringExpensesToReview: recurringExpenses.some((item) => item.status === "active" && item.autoGenerate),
-          createdByUserId: profile.appUserId
-        },
-        []
-      );
-
-      return {
-        user: walletUser,
-        completed: missions.filter((mission) => mission.status === "completed").length,
-        total: missions.length
-      };
-    });
-  }, [activeMissions, profile, recurringExpenses, transactions, walletUsers]);
 
   return (
     <div className="space-y-8">
@@ -141,32 +98,6 @@ export default function MissionsPage() {
         ) : null}
       </section>
 
-      {profile.role === "master" ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Resumo dos integrantes</CardTitle>
-          </CardHeader>
-          <CardContent className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {groupSummary.map((item) => (
-              <div key={item.user.id} className="rounded-lg border border-border bg-elevated p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium text-foreground">{item.user.name}</p>
-                    <p className="mt-1 text-xs text-muted">{item.user.role === "master" ? "Master" : "Membro"}</p>
-                  </div>
-                  <Badge>
-                    {item.completed}/{item.total}
-                  </Badge>
-                </div>
-              </div>
-            ))}
-            <div className="rounded-lg border border-dashed border-border bg-elevated p-4 text-xs leading-5 text-muted">
-              <Lock className="mb-2 h-4 w-4" />
-              Criacao de missoes personalizadas e validacao no servidor ficam para a fase Supabase.
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
     </div>
   );
 }

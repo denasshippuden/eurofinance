@@ -1,21 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle } from "lucide-react";
 import { AiFinancialAssistant } from "@/components/finance/ai-financial-assistant";
 import { Card, CardContent } from "@/components/ui/card";
-import { Select } from "@/components/ui/select";
 import { useFinance } from "@/components/providers/finance-provider";
 import { getBalanceByCurrency, getMonthlySummary } from "@/lib/finance";
-import { getVisibleWalletUsers } from "@/lib/users";
 
 export default function AiInvestmentsPage() {
   const router = useRouter();
-  const { profile, transactions, walletUsers } = useFinance();
-  const [scope, setScope] = useState("group");
+  const { profile, transactions } = useFinance();
   const currency = profile.defaultCurrency;
-  const visibleWalletUsers = getVisibleWalletUsers(profile, walletUsers);
 
   useEffect(() => {
     if (profile.role !== "master") {
@@ -24,12 +20,12 @@ export default function AiInvestmentsPage() {
   }, [profile.role, router]);
 
   const scopedTransactions = useMemo(
-    () => (scope === "group" ? transactions : transactions.filter((transaction) => transaction.walletUserId === scope)),
-    [scope, transactions]
+    () => transactions.filter((transaction) => transaction.walletUserId === profile.appUserId),
+    [profile.appUserId, transactions]
   );
   const monthly = getMonthlySummary(scopedTransactions, currency);
   const balances = getBalanceByCurrency(scopedTransactions);
-  const scopeLabel = scope === "group" ? profile.groupName : walletUsers.find((user) => user.id === scope)?.name ?? "Carteira";
+  const scopeLabel = profile.name;
 
   if (profile.role !== "master") {
     return (
@@ -53,16 +49,6 @@ export default function AiInvestmentsPage() {
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             Analise educacional gerada sob demanda a partir dos totais agregados ja calculados.
           </p>
-        </div>
-        <div className="w-full md:w-64">
-          <Select value={scope} onChange={(event) => setScope(event.target.value)} aria-label="Visao da analise">
-            <option value="group">Grupo completo</option>
-            {visibleWalletUsers.map((user) => (
-              <option key={user.id} value={user.id}>
-                Carteira: {user.name}
-              </option>
-            ))}
-          </Select>
         </div>
       </header>
 

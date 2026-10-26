@@ -21,28 +21,41 @@ import {
 } from "@/lib/finance";
 import { useFinance } from "@/components/providers/finance-provider";
 import { useStark } from "@/components/providers/stark-provider";
-import { getVisibleWalletUsers } from "@/lib/users";
 import { getBusinessMonthKey, getDueDateForMonth } from "@/lib/date-period";
+import { getSelectedWalletStorageKey } from "@/lib/use-url-transaction-filters";
+import { getVisibleWalletUsers } from "@/lib/users";
 
 export default function DashboardPage() {
-  const { profile, transactions, walletUsers, auditEntries, recurringExpenses, ensureRecurringExpensesForMonth } = useFinance();
+  const { profile, transactions, walletUsers, auditEntries, recurringExpenses } = useFinance();
   const { markMonthlySummaryReviewed, updateContextualTip } = useStark();
-  const [scope, setScope] = useState("group");
   const currency = profile.defaultCurrency;
-  const visibleWalletUsers = getVisibleWalletUsers(profile, walletUsers);
+  const visibleWalletUsers = useMemo(() => getVisibleWalletUsers(profile, walletUsers), [profile, walletUsers]);
+  function getInitialScope() {
+    const stored = typeof window === "undefined" ? null : window.localStorage.getItem(getSelectedWalletStorageKey(profile.id));
+    return stored === "all" || visibleWalletUsers.some((user) => user.id === stored) ? stored! : "all";
+  }
+  const [scope, setScope] = useState(getInitialScope);
   const scopedTransactions = useMemo(
-    () => (scope === "group" ? transactions : transactions.filter((transaction) => transaction.walletUserId === scope)),
+    () => (scope === "all" ? transactions : transactions.filter((transaction) => transaction.walletUserId === scope)),
     [scope, transactions]
+  );
+  const scopedAuditEntries = useMemo(
+    () => (scope === "all" ? auditEntries : auditEntries.filter((entry) => entry.actorUserId === scope)),
+    [auditEntries, scope]
+  );
+  const scopedRecurringExpenses = useMemo(
+    () => (scope === "all" ? recurringExpenses : recurringExpenses.filter((item) => item.walletUserId === scope)),
+    [recurringExpenses, scope]
   );
   const balances = getBalanceByCurrency(scopedTransactions);
   const monthly = getMonthlySummary(scopedTransactions, currency);
   const savings = getSavingsSuggestion(monthly.income, monthly.expenses);
-  const walletSummaries = getWalletSummaries(transactions, visibleWalletUsers, currency);
+  const walletSummaries = getWalletSummaries(scope === "all" ? transactions : scopedTransactions, visibleWalletUsers, currency);
   const latest = getLatestTransactions(scopedTransactions, 6);
   const breakdown = getExpenseBreakdown(scopedTransactions, currency).slice(0, 6);
-  const scopeLabel = scope === "group" ? profile.groupName : walletUsers.find((user) => user.id === scope)?.name ?? "Carteira";
+  const scopeLabel = scope === "all" ? profile.groupName : walletUsers.find((user) => user.id === scope)?.name ?? "Carteira";
   const monthKey = getBusinessMonthKey();
-  const hasRecurringExpensesDueSoon = recurringExpenses.some((item) => {
+  const hasRecurringExpensesDueSoon = scopedRecurringExpenses.some((item) => {
     if (item.status !== "active") {
       return false;
     }
@@ -53,8 +66,15 @@ export default function DashboardPage() {
   });
 
   useEffect(() => {
-    void ensureRecurringExpensesForMonth(monthKey).catch(() => undefined);
-  }, [ensureRecurringExpensesForMonth, monthKey]);
+    setScope(getInitialScope());
+  }, [profile.id, visibleWalletUsers]);
+
+  useEffect(() => {
+    if (scope !== "all" && !visibleWalletUsers.some((user) => user.id === scope)) {
+      setScope("all");
+      window.localStorage.setItem(getSelectedWalletStorageKey(profile.id), "all");
+    }
+  }, [profile.id, scope, visibleWalletUsers]);
 
   useEffect(() => {
     markMonthlySummaryReviewed(monthKey);
@@ -79,6 +99,12 @@ export default function DashboardPage() {
     updateContextualTip
   ]);
 
+  function handleScopeChange(value: string) {
+    const nextScope = value === "all" || visibleWalletUsers.some((user) => user.id === value) ? value : "all";
+    window.localStorage.setItem(getSelectedWalletStorageKey(profile.id), nextScope);
+    setScope(nextScope);
+  }
+
   return (
     <div className="space-y-8">
       <header className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
@@ -90,12 +116,12 @@ export default function DashboardPage() {
           </div>
           <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Dashboard financeiro</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Visão consolidada por grupo ou por carteira individual, com autoria das alterações.
+            Visão consolidada da sua carteira individual, com autoria das alterações.
           </p>
         </div>
         <div className="w-full md:w-64">
-          <Select value={scope} onChange={(event) => setScope(event.target.value)}>
-            <option value="group">Grupo completo</option>
+          <Select value={scope} onChange={(event) => handleScopeChange(event.target.value)}>
+            <option value="all">Grupo completo</option>
             {visibleWalletUsers.map((user) => (
               <option key={user.id} value={user.id}>
                 Carteira: {user.name}
@@ -162,7 +188,7 @@ export default function DashboardPage() {
       <section className="grid gap-4 lg:grid-cols-[1fr_360px]">
         <Card>
           <CardHeader>
-            <CardTitle>{profile.role === "master" ? "Carteiras do grupo" : "Sua carteira"}</CardTitle>
+            <CardTitle>{scope === "all" ? "Carteiras do grupo" : "Sua carteira"}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             {walletSummaries.map((wallet) => (
@@ -186,7 +212,7 @@ export default function DashboardPage() {
             <CardTitle>Últimas alterações</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            {auditEntries.slice(0, 5).map((entry) => (
+            {scopedAuditEntries.slice(0, 5).map((entry) => (
               <div key={entry.id} className="rounded-lg border border-border bg-elevated p-3">
                 <p className="text-sm font-medium text-foreground">{entry.actorName}</p>
                 <p className="mt-1 text-xs text-muted">

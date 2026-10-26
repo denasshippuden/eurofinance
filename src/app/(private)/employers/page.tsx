@@ -1,10 +1,12 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Ban, BriefcaseBusiness, CheckCircle2, Clock3, Eye, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { Ban, BriefcaseBusiness, CheckCircle2, Clock3, Eye, Pencil, Plus, Save, Trash2 } from "lucide-react";
+import { SidePanel } from "@/components/ui/side-panel";
+import { FinanceSummary, moneyByCurrency } from "@/components/ui/finance-summary";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -23,11 +25,14 @@ import {
 } from "@/lib/employer-data";
 import {
   getReceivableBalance,
+  getReceivedAmount,
+  getReceiptEvents,
   isReceivableOverdue,
   normalizeEmployerName,
   type Employer,
   type EmployerPaymentType,
   type Payment,
+  type PaymentItem,
   type Receivable
 } from "@/lib/employers";
 import { formatMoney, parseAmount, toInputDate } from "@/lib/format";
@@ -70,7 +75,7 @@ type WorkEntryRow = {
 };
 
 const paymentTypeLabels: Record<EmployerPaymentType, string> = {
-  daily: "Diaria",
+  daily: "Diária",
   weekly: "Semanal",
   biweekly: "Quinzenal",
   monthly: "Mensal",
@@ -134,6 +139,11 @@ export default function EmployersPage() {
   const [receivables, setReceivables] = useState<Receivable[]>([]);
   const [workEntries, setWorkEntries] = useState<WorkEntry[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [paymentItems, setPaymentItems] = useState<PaymentItem[]>([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [detailTab, setDetailTab] = useState<"summary" | "work" | "payments">("summary");
+  const [detailMonth, setDetailMonth] = useState("");
+  const [detailCurrency, setDetailCurrency] = useState(profile.defaultCurrency);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<Employer | null>(null);
   const [selected, setSelected] = useState<Employer | null>(null);
@@ -174,7 +184,7 @@ export default function EmployersPage() {
       metrics.records += 1;
       metrics.open += item.status === "open" ? getReceivableBalance(item) : 0;
       metrics.overdue += isReceivableOverdue(item, today) ? getReceivableBalance(item) : 0;
-      metrics.received += item.receivedAmount ?? (item.status === "received" ? item.amount : 0);
+      metrics.received += getReceivedAmount(item);
       map.set(item.employerId, metrics);
     }
 
@@ -192,9 +202,10 @@ export default function EmployersPage() {
     return map;
   }, [employers, receivables, today, workEntries]);
 
-  const selectedReceivables = selected ? receivables.filter((item) => item.employerId === selected.id) : [];
-  const selectedWorkEntries = selected ? workEntries.filter((entry) => entry.employerId === selected.id) : [];
-  const selectedPayments = selected ? payments.filter((payment) => payment.employerId === selected.id) : [];
+  const selectedReceivables = selected ? receivables.filter((item) => item.employerId === selected.id && item.currency === detailCurrency) : [];
+  const selectedWorkEntries = selected ? workEntries.filter((entry) => entry.employerId === selected.id && (!detailMonth || entry.workDate.startsWith(detailMonth))) : [];
+  const receiptEvents = getReceiptEvents(receivables, payments, paymentItems);
+  const selectedPayments = selected ? receiptEvents.filter((payment) => payment.employerId === selected.id && payment.currency === detailCurrency && (!detailMonth || payment.date.startsWith(detailMonth))).sort((a, b) => b.date.localeCompare(a.date)) : [];
   const selectedMonthlyHistory = useMemo(() => {
     const map = new Map<string, { worked: number; received: number; open: number }>();
 
@@ -207,21 +218,21 @@ export default function EmployersPage() {
 
     for (const item of selectedReceivables) {
       const month = (item.dueDate ?? item.createdAt.slice(0, 10)).slice(0, 7);
+      if (detailMonth && month !== detailMonth) continue;
       const row = map.get(month) ?? { worked: 0, received: 0, open: 0 };
       row.open += item.status === "open" ? getReceivableBalance(item) : 0;
-      row.received += item.receivedAmount ?? (item.status === "received" ? item.amount : 0);
       map.set(month, row);
     }
 
     for (const payment of selectedPayments) {
-      const month = payment.receivedAt.slice(0, 7);
+      const month = payment.date.slice(0, 7) || "Sem data";
       const row = map.get(month) ?? { worked: 0, received: 0, open: 0 };
       row.received += payment.amount;
       map.set(month, row);
     }
 
     return [...map.entries()].sort((a, b) => b[0].localeCompare(a[0]));
-  }, [selectedPayments, selectedReceivables, selectedWorkEntries]);
+  }, [selectedPayments, selectedReceivables, selectedWorkEntries, detailMonth]);
 
   async function loadWorkEntries() {
     if (!useSupabase) {
@@ -235,7 +246,13 @@ export default function EmployersPage() {
       return [];
     }
 
-    const { data, error } = await client.from("time_entries").select("*").eq("group_id", profile.groupId).order("work_date", { ascending: false });
+    const { data: userData, error: userError } = await client.auth.getUser();
+
+    if (userError || !userData.user) {
+      throw new Error("Sessao Supabase nao encontrada.");
+    }
+
+    const { data, error } = await client.from("time_entries").select("*").eq("auth_user_id", userData.user.id).order("work_date", { ascending: false });
 
     if (error) {
       throw new Error(error.message);
@@ -247,9 +264,9 @@ export default function EmployersPage() {
   async function loadAll() {
     const [loadedEmployers, loadedReceivables, loadedWorkEntries, paymentData] = await Promise.all([
       loadEmployers(profile, useSupabase),
-      loadReceivables(profile, useSupabase),
+      loadReceivables(profile, useSupabase, "user"),
       loadWorkEntries(),
-      loadPayments(profile, useSupabase)
+      loadPayments(profile, useSupabase, "user")
     ]);
     const migration = await migrateLegacyReceivables(profile, useSupabase, loadedEmployers, loadedReceivables);
 
@@ -257,6 +274,7 @@ export default function EmployersPage() {
     setReceivables(migration.receivables);
     setWorkEntries(loadedWorkEntries);
     setPayments(paymentData.payments);
+    setPaymentItems(paymentData.paymentItems);
   }
 
   useEffect(() => {
@@ -267,7 +285,7 @@ export default function EmployersPage() {
         await loadAll();
       } catch (error) {
         if (mounted) {
-          setMessage({ tone: "error", text: error instanceof Error ? error.message : "Nao foi possivel carregar patroes." });
+          setMessage({ tone: "error", text: error instanceof Error ? error.message : "Não foi possível carregar patrões." });
         }
       } finally {
         if (mounted) {
@@ -284,12 +302,14 @@ export default function EmployersPage() {
   }, [profile.appUserId, profile.groupId]);
 
   function startEdit(employer: Employer) {
+    setFormOpen(true);
     setEditing(employer);
     setForm(createForm(employer));
     setMessage(null);
   }
 
   function resetForm() {
+    setFormOpen(false);
     setEditing(null);
     setForm(createForm());
   }
@@ -309,22 +329,22 @@ export default function EmployersPage() {
     const expectedPaymentDay = form.expectedPaymentDay ? Number(form.expectedPaymentDay) : undefined;
 
     if (!normalizedName) {
-      setMessage({ tone: "error", text: "Informe o nome do patrao." });
+      setMessage({ tone: "error", text: "Informe o nome do patrão." });
       return;
     }
 
     if (duplicated) {
-      setMessage({ tone: "error", text: "Ja existe um patrao com esse nome." });
+      setMessage({ tone: "error", text: "Já existe um patrão com esse nome." });
       return;
     }
 
     if (!Number.isFinite(defaultDailyRate) || defaultDailyRate < 0) {
-      setMessage({ tone: "error", text: "Informe uma diaria padrao valida." });
+      setMessage({ tone: "error", text: "Informe uma diária padrão válida." });
       return;
     }
 
     if (defaultHourlyRate !== undefined && (!Number.isFinite(defaultHourlyRate) || defaultHourlyRate < 0)) {
-      setMessage({ tone: "error", text: "Informe um valor por hora valido." });
+      setMessage({ tone: "error", text: "Informe um valor por hora válido." });
       return;
     }
 
@@ -358,9 +378,9 @@ export default function EmployersPage() {
       setEmployers(next);
       setSelected((current) => (current?.id === saved.id ? saved : current));
       resetForm();
-      setMessage({ tone: "success", text: editing ? "Patrao atualizado." : "Patrao cadastrado." });
+      setMessage({ tone: "success", text: editing ? "Patrão atualizado." : "Patrão cadastrado." });
     } catch (error) {
-      setMessage({ tone: "error", text: error instanceof Error ? error.message : "Nao foi possivel salvar o patrao." });
+      setMessage({ tone: "error", text: error instanceof Error ? error.message : "Não foi possível salvar o patrão." });
     } finally {
       setSubmitting(false);
     }
@@ -381,15 +401,15 @@ export default function EmployersPage() {
         await persistEmployer(profile, useSupabase, inactive);
         setEmployers((current) => current.map((item) => (item.id === employer.id ? inactive : item)));
         setSelected((current) => (current?.id === employer.id ? inactive : current));
-        setMessage({ tone: "success", text: "Patrao desativado para preservar o historico." });
+        setMessage({ tone: "success", text: "Patrão desativado para preservar o histórico." });
       } else {
         await deleteEmployer(profile, useSupabase, employer.id);
         setEmployers((current) => current.filter((item) => item.id !== employer.id));
         setSelected((current) => (current?.id === employer.id ? null : current));
-        setMessage({ tone: "success", text: "Patrao excluido." });
+        setMessage({ tone: "success", text: "Patrão excluído." });
       }
     } catch (error) {
-      setMessage({ tone: "error", text: error instanceof Error ? error.message : "Nao foi possivel alterar o patrao." });
+      setMessage({ tone: "error", text: error instanceof Error ? error.message : "Não foi possível alterar o patrão." });
     } finally {
       setSubmitting(false);
     }
@@ -400,34 +420,85 @@ export default function EmployersPage() {
       <header className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div>
           <Badge>Cadastro central</Badge>
-          <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Patroes</h1>
+          <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Patrões</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Cadastre responsaveis, valores padrao e acompanhe horas, valores em aberto e pagamentos por pessoa.
+            Cadastre responsáveis, valores padrão e acompanhe horas, valores em aberto e pagamentos por pessoa.
           </p>
         </div>
-        <div className="grid gap-2 sm:grid-cols-3">
-          <Badge>{employers.filter((item) => item.active).length} ativos</Badge>
-          <Badge>{formatMoney([...metricsByEmployer.values()].reduce((total, item) => total + item.open, 0), profile.defaultCurrency)}</Badge>
-          <Badge>{formatMoney([...metricsByEmployer.values()].reduce((total, item) => total + item.overdue, 0), profile.defaultCurrency)} vencido</Badge>
-        </div>
+        <Button onClick={() => { resetForm(); setMessage(null); setFormOpen(true); }}><Plus className="h-4 w-4" />Novo patrão</Button>
       </header>
+
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <FinanceSummary label="Patrões ativos" value={employers.filter((item) => item.active).length} />
+        <FinanceSummary label="A receber" value={moneyByCurrency(receivables.filter((item) => item.status === "open"), getReceivableBalance, profile.defaultCurrency)} hint="Saldo restante dos títulos" />
+        <FinanceSummary label="Deste total, vencido" value={moneyByCurrency(receivables.filter((item) => isReceivableOverdue(item, today)), getReceivableBalance, profile.defaultCurrency)} danger={receivables.some((item) => isReceivableOverdue(item, today))} hint="Previsões cadastradas; confira os prazos combinados" />
+      </div>
 
       {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
 
-      <section className="grid gap-5 xl:grid-cols-[420px_1fr]">
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between gap-4">
-              <CardTitle>{editing ? "Editar patrao" : "Novo patrao"}</CardTitle>
-              {editing ? (
-                <Button variant="ghost" size="sm" onClick={resetForm}>
-                  <X className="h-4 w-4" />
-                  Cancelar
-                </Button>
-              ) : null}
-            </div>
-          </CardHeader>
-          <CardContent>
+      <section>
+
+
+        <div className="space-y-4">
+          <div className="grid gap-3 rounded-lg border border-border bg-panel p-4 md:grid-cols-[1fr_auto] md:items-end">
+            <Field label="Pesquisar por nome">
+              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar patrão ou empresa" />
+            </Field>
+            <Badge>{loading ? "Carregando..." : `${filteredEmployers.length} exibido(s)`}</Badge>
+          </div>
+
+          <div className="grid gap-3">
+            {filteredEmployers.map((employer) => {
+              const metrics = metricsByEmployer.get(employer.id) ?? { open: 0, overdue: 0, received: 0, records: 0, worked: 0, days: 0 };
+
+              return (
+                <Card key={employer.id}>
+                  <CardContent className="p-4">
+                    <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-center 2xl:justify-between">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-foreground">{employer.name}</p>
+                          <Badge>{employer.active ? "Ativo" : "Inativo"}</Badge>
+                          <Badge>{paymentTypeLabels[employer.paymentType]}</Badge>
+                        </div>
+                        <p className="mt-2 text-xs text-muted">{employer.companyName || "Sem empresa"} - diária {formatMoney(employer.defaultDailyRate, profile.defaultCurrency)}</p>
+                        <p className="mt-1 text-xs text-muted">
+                          {metrics.records} título(s), {metrics.days} dia(s) trabalhado(s)
+                        </p>
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <Badge>{moneyByCurrency(receivables.filter((item) => item.employerId === employer.id && item.status === "open"), getReceivableBalance, profile.defaultCurrency)} aberto</Badge>
+                        <Badge tone={metrics.overdue > 0 ? "danger" : "neutral"}>{moneyByCurrency(receivables.filter((item) => item.employerId === employer.id && isReceivableOverdue(item, today)), getReceivableBalance, profile.defaultCurrency)} vencido</Badge>
+                        <span className="text-xs text-muted">Último recebimento<br /><span className="text-foreground">{receiptEvents.filter((item) => item.employerId === employer.id).map((item) => item.date).sort().reverse()[0] ? formatBelgiumDate(receiptEvents.filter((item) => item.employerId === employer.id).map((item) => item.date).sort().reverse()[0]) : "Sem registro"}</span></span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button variant="ghost" size="sm" onClick={() => { setSelected(employer); setDetailTab("summary"); setDetailMonth(""); setDetailCurrency(profile.defaultCurrency); }}>
+                          <Eye className="h-4 w-4" />
+                          Detalhes
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => startEdit(employer)}>
+                          <Pencil className="h-4 w-4" />
+                          Editar
+                        </Button>
+                        <Button variant={employer.active ? "danger" : "secondary"} size="sm" onClick={() => void handleRemove(employer)} disabled={submitting || (!employer.active && Boolean(metrics.records || metrics.days))}>
+                          {employer.active ? <Ban className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
+                          {employer.active ? "Desativar" : metrics.records || metrics.days ? "Manter inativo" : "Excluir"}
+                        </Button>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+            {!loading && filteredEmployers.length === 0 ? (
+              <EmptyState title="Nenhum patrão encontrado." description="Cadastre o primeiro patrão ou ajuste a pesquisa." icon={<BriefcaseBusiness className="h-5 w-5" />} />
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      {formOpen ? <SidePanel title={editing ? "Editar patrão" : "Novo patrão"} onClose={resetForm} busy={submitting}>
+        {message?.tone === "error" ? <Notice tone="error">{message.text}</Notice> : null}
             <form className="space-y-4" onSubmit={handleSubmit}>
               <Field label="Nome">
                 <Input value={form.name} onChange={(event) => updateField("name", event.target.value)} placeholder="Ex: Ueslei" required />
@@ -444,7 +515,7 @@ export default function EmployersPage() {
                 </Field>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Diaria padrao">
+                <Field label="Diária padrão">
                   <Input inputMode="decimal" value={form.defaultDailyRate} onChange={(event) => updateField("defaultDailyRate", event.target.value)} placeholder="80,00" />
                 </Field>
                 <Field label="Valor por hora">
@@ -461,7 +532,7 @@ export default function EmployersPage() {
                     ))}
                   </Select>
                 </Field>
-                <Field label="Dia previsto">
+                <Field label="Dia do mês (mensal ou personalizado)">
                   <Input type="number" min={1} max={31} value={form.expectedPaymentDay} onChange={(event) => updateField("expectedPaymentDay", event.target.value)} />
                 </Field>
               </div>
@@ -471,123 +542,61 @@ export default function EmployersPage() {
                   <option value="inactive">Inativo</option>
                 </Select>
               </Field>
-              <Field label="Observacoes">
+              <Field label="Observações">
                 <Textarea value={form.notes} onChange={(event) => updateField("notes", event.target.value)} />
               </Field>
               <Button type="submit" className="w-full" disabled={submitting}>
                 {editing ? <Save className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                {submitting ? "Salvando..." : editing ? "Salvar patrao" : "Cadastrar patrao"}
+                {submitting ? "Salvando..." : editing ? "Salvar patrão" : "Cadastrar patrão"}
               </Button>
             </form>
-          </CardContent>
-        </Card>
-
-        <div className="space-y-4">
-          <div className="grid gap-3 rounded-lg border border-border bg-panel p-4 md:grid-cols-[1fr_auto] md:items-end">
-            <Field label="Pesquisar por nome">
-              <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar patrao ou empresa" />
-            </Field>
-            <Badge>{loading ? "Carregando..." : `${filteredEmployers.length} exibido(s)`}</Badge>
-          </div>
-
-          <div className="grid gap-3">
-            {filteredEmployers.map((employer) => {
-              const metrics = metricsByEmployer.get(employer.id) ?? { open: 0, overdue: 0, received: 0, records: 0, worked: 0, days: 0 };
-
-              return (
-                <Card key={employer.id}>
-                  <CardContent className="p-4">
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-semibold text-foreground">{employer.name}</p>
-                          <Badge>{employer.active ? "Ativo" : "Inativo"}</Badge>
-                          <Badge>{paymentTypeLabels[employer.paymentType]}</Badge>
-                        </div>
-                        <p className="mt-2 text-xs text-muted">{employer.companyName || "Sem empresa"} - diaria {formatMoney(employer.defaultDailyRate, profile.defaultCurrency)}</p>
-                        <p className="mt-1 text-xs text-muted">
-                          {metrics.records} recebivel(is), {metrics.days} dia(s) trabalhado(s)
-                        </p>
-                      </div>
-                      <div className="grid gap-2 sm:grid-cols-3 lg:min-w-[360px]">
-                        <Badge>{formatMoney(metrics.open, profile.defaultCurrency)} aberto</Badge>
-                        <Badge>{formatMoney(metrics.overdue, profile.defaultCurrency)} vencido</Badge>
-                        <Badge>{formatMoney(metrics.received, profile.defaultCurrency)} recebido</Badge>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <Button variant="ghost" size="sm" onClick={() => setSelected(employer)}>
-                          <Eye className="h-4 w-4" />
-                          Detalhes
-                        </Button>
-                        <Button variant="ghost" size="sm" onClick={() => startEdit(employer)}>
-                          <Pencil className="h-4 w-4" />
-                          Editar
-                        </Button>
-                        <Button variant={employer.active ? "danger" : "secondary"} size="sm" onClick={() => void handleRemove(employer)} disabled={submitting}>
-                          {employer.active ? <Ban className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
-                          {employer.active ? "Desativar" : "Excluir"}
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })}
-            {!loading && filteredEmployers.length === 0 ? (
-              <EmptyState title="Nenhum patrao encontrado." description="Cadastre o primeiro patrao ou ajuste a pesquisa." icon={<BriefcaseBusiness className="h-5 w-5" />} />
-            ) : null}
-          </div>
-        </div>
-      </section>
+      </SidePanel> : null}
 
       {selected ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-background/80 p-4 backdrop-blur-sm">
-          <Card className="max-h-[92vh] w-full max-w-5xl overflow-y-auto">
-            <CardHeader>
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <CardTitle className="truncate">{selected.name}</CardTitle>
-                  <p className="mt-1 text-xs text-muted">{selected.companyName || "Sem empresa cadastrada"}</p>
-                </div>
-                <Button variant="ghost" size="icon" onClick={() => setSelected(null)} aria-label="Fechar detalhes">
-                  <X className="h-4 w-4" />
-                </Button>
+        <SidePanel title={selected.name} onClose={() => setSelected(null)}>
+            <div className="space-y-5">
+
+              <div className="flex flex-wrap items-end gap-3">
+                <Field label="Período"><Input type="month" value={detailMonth} onChange={(event) => setDetailMonth(event.target.value)} /></Field>
+                <Field label="Moeda dos títulos"><Select value={detailCurrency} onChange={(event) => setDetailCurrency(event.target.value as typeof detailCurrency)}>{["EUR", "BRL", "USD"].map((currency) => <option key={currency}>{currency}</option>)}</Select></Field>
+                <Button variant="ghost" onClick={() => setDetailMonth("")}>Todo o período</Button>
               </div>
-            </CardHeader>
-            <CardContent className="space-y-5">
-              <div className="grid gap-3 md:grid-cols-4">
+              <div className="flex gap-2 border-b border-border pb-3" role="tablist" aria-label="Detalhes do patrão">
+                {([["summary", "Resumo"], ["work", "Trabalhos"], ["payments", "Pagamentos"]] as const).map(([key, label]) => <Button key={key} role="tab" aria-selected={detailTab === key} variant={detailTab === key ? "primary" : "ghost"} onClick={() => setDetailTab(key)}>{label}</Button>)}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-lg border border-border bg-elevated p-4">
-                  <p className="text-xs uppercase text-muted">Total trabalhado</p>
-                  <p className="mt-2 text-xl font-semibold text-foreground">{formatMoney(metricsByEmployer.get(selected.id)?.worked ?? 0, profile.defaultCurrency)}</p>
+                  <p className="text-xs uppercase text-muted">Trabalhado ({profile.defaultCurrency})</p>
+                  <p className="mt-2 text-xl font-semibold text-foreground">{formatMoney(selectedWorkEntries.reduce((sum, entry) => sum + getWorkAmount(entry), 0), profile.defaultCurrency)}</p>
                 </div>
                 <div className="rounded-lg border border-border bg-elevated p-4">
                   <p className="text-xs uppercase text-muted">Em aberto</p>
-                  <p className="mt-2 text-xl font-semibold text-foreground">{formatMoney(metricsByEmployer.get(selected.id)?.open ?? 0, profile.defaultCurrency)}</p>
+                  <p className="mt-2 text-xl font-semibold text-foreground">{formatMoney(selectedReceivables.filter((item) => !detailMonth || (item.dueDate ?? item.createdAt).startsWith(detailMonth)).reduce((sum, item) => sum + getReceivableBalance(item), 0), detailCurrency)}</p>
                 </div>
                 <div className="rounded-lg border border-border bg-elevated p-4">
                   <p className="text-xs uppercase text-muted">Vencido</p>
-                  <p className="mt-2 text-xl font-semibold text-foreground">{formatMoney(metricsByEmployer.get(selected.id)?.overdue ?? 0, profile.defaultCurrency)}</p>
+                  <p className="mt-2 text-xl font-semibold text-foreground">{formatMoney(selectedReceivables.filter((item) => isReceivableOverdue(item, today) && (!detailMonth || (item.dueDate ?? item.createdAt).startsWith(detailMonth))).reduce((sum, item) => sum + getReceivableBalance(item), 0), detailCurrency)}</p>
                 </div>
                 <div className="rounded-lg border border-border bg-elevated p-4">
                   <p className="text-xs uppercase text-muted">Dias</p>
-                  <p className="mt-2 text-xl font-semibold text-foreground">{metricsByEmployer.get(selected.id)?.days ?? 0}</p>
+                  <p className="mt-2 text-xl font-semibold text-foreground">{new Set(selectedWorkEntries.map((entry) => entry.workDate)).size}</p>
                 </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
-                <Button onClick={() => window.location.assign(`/work-hours?employerId=${selected.id}`)}>
+                <Button onClick={() => window.location.assign(`/work-hours?employerId=${encodeURIComponent(selected.id)}`)}>
                   <Clock3 className="h-4 w-4" />
                   Adicionar horas
                 </Button>
-                <Button variant="secondary" onClick={() => window.location.assign(`/receivables?employerId=${selected.id}`)}>
+                <Button variant="secondary" onClick={() => window.location.assign(`/receivables?employerId=${encodeURIComponent(selected.id)}`)}>
                   <CheckCircle2 className="h-4 w-4" />
                   Registrar pagamento
                 </Button>
               </div>
 
-              <div className="grid gap-5 lg:grid-cols-2">
+              <div className={detailTab === "summary" ? "grid gap-5" : "hidden"}>
                 <div className="space-y-3">
-                  <p className="text-sm font-medium text-foreground">Historico por mes</p>
+                  <p className="text-sm font-medium text-foreground">Histórico por mês</p>
                   {selectedMonthlyHistory.map(([month, row]) => (
                     <div key={month} className="rounded-lg border border-border bg-elevated p-3 text-sm">
                       <div className="flex items-center justify-between gap-3">
@@ -595,28 +604,24 @@ export default function EmployersPage() {
                         <span className="text-muted">{formatMoney(row.worked, profile.defaultCurrency)} trabalhado</span>
                       </div>
                       <p className="mt-1 text-xs text-muted">
-                        {formatMoney(row.open, profile.defaultCurrency)} aberto - {formatMoney(row.received, profile.defaultCurrency)} recebido
+                        {formatMoney(row.open, detailCurrency)} aberto - {formatMoney(row.received, detailCurrency)} recebido
                       </p>
                     </div>
                   ))}
-                  {selectedMonthlyHistory.length === 0 ? <p className="text-sm text-muted">Sem historico financeiro.</p> : null}
+                  {selectedMonthlyHistory.length === 0 ? <p className="text-sm text-muted">Sem histórico financeiro.</p> : null}
                 </div>
 
                 <div className="space-y-3">
-                  <p className="text-sm font-medium text-foreground">Obras e locais</p>
-                  <div className="flex flex-wrap gap-2">
-                    {[...new Set(selectedReceivables.map((item) => item.workOrService))].map((place) => (
-                      <Badge key={place}>{place}</Badge>
-                    ))}
-                  </div>
-                  {selectedReceivables.length === 0 ? <p className="text-sm text-muted">Sem obras cadastradas.</p> : null}
+                  <p className="text-sm font-medium text-foreground">Valores a receber</p>
+                  {selectedReceivables.filter((item) => item.status === "open" && (!detailMonth || (item.dueDate ?? item.createdAt).startsWith(detailMonth))).slice(0, 5).map((item) => <div key={item.id} className="flex justify-between gap-3 rounded-lg border border-border p-3 text-sm"><span className="text-muted">{item.workOrService}</span><span className="shrink-0 font-medium text-foreground">{formatMoney(getReceivableBalance(item), item.currency)}</span></div>)}
+                  <Button variant="secondary" onClick={() => window.location.assign(`/receivables?employerId=${encodeURIComponent(selected.id)}`)}>Ver todos os títulos</Button>
                 </div>
               </div>
 
-              <div className="grid gap-5 lg:grid-cols-2">
-                <div className="space-y-3">
+              <div>
+                <div className={detailTab === "work" ? "space-y-3" : "hidden"}>
                   <p className="text-sm font-medium text-foreground">Registros de horas</p>
-                  {selectedWorkEntries.slice(0, 12).map((entry) => (
+                  {selectedWorkEntries.map((entry) => (
                     <div key={entry.id} className="rounded-lg border border-border bg-elevated p-3 text-sm">
                       <p className="font-medium text-foreground">{formatBelgiumDate(entry.workDate)}</p>
                       <p className="mt-1 text-xs text-muted">
@@ -627,22 +632,21 @@ export default function EmployersPage() {
                   {selectedWorkEntries.length === 0 ? <p className="text-sm text-muted">Sem horas vinculadas.</p> : null}
                 </div>
 
-                <div className="space-y-3">
+                <div className={detailTab === "payments" ? "space-y-3" : "hidden"}>
                   <p className="text-sm font-medium text-foreground">Pagamentos</p>
-                  {selectedPayments.slice(0, 12).map((payment) => (
+                  {selectedPayments.map((payment) => (
                     <div key={payment.id} className="rounded-lg border border-border bg-elevated p-3 text-sm">
                       <p className="font-medium text-foreground">{formatMoney(payment.amount, payment.currency)}</p>
                       <p className="mt-1 text-xs text-muted">
-                        {payment.receivedAt} {payment.notes ? `- ${payment.notes}` : ""}
+                        {payment.date ? formatBelgiumDate(payment.date) : "Data não informada"} {payment.notes ? `- ${payment.notes}` : ""}
                       </p>
                     </div>
                   ))}
                   {selectedPayments.length === 0 ? <p className="text-sm text-muted">Sem pagamentos registrados.</p> : null}
                 </div>
               </div>
-            </CardContent>
-          </Card>
-        </div>
+            </div>
+        </SidePanel>
       ) : null}
     </div>
   );

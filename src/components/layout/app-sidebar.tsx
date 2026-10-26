@@ -38,9 +38,9 @@ const navigation = [
   { href: "/ai-investments", label: "Assistente IA", icon: BrainCircuit, adminOnly: true },
   { href: "/hourly-calculator", label: "Calculadora", icon: Calculator },
   { href: "/work-hours", label: "Horas trabalhadas", icon: Clock3 },
-  { href: "/employers", label: "Patroes", icon: BriefcaseBusiness },
-  { href: "/receivables", label: "Falta receber", icon: HandCoins },
-  { href: "/refund-pending", label: "Pendente Estorno", icon: RotateCcw }
+  { href: "/employers", label: "Patrões", icon: BriefcaseBusiness },
+  { href: "/receivables", label: "A receber", icon: HandCoins },
+  { href: "/refund-pending", label: "Estornos", icon: RotateCcw }
 ];
 
 const settingsNavigation = { href: "/settings", label: "Configurações", icon: Settings };

@@ -59,6 +59,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    setLoading(true);
+    setSnapshot(null);
     repository.current = createFinanceRepository(user);
 
     repository.current

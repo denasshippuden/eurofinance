@@ -1,6 +1,9 @@
 import type { Profile } from "@/lib/types";
 import {
   createEntityId,
+  getReceivableBalance,
+  getReceivedAmount,
+  roundMoney,
   migrateEmployersFromNames,
   type Employer,
   type EmployerPaymentType,
@@ -13,6 +16,7 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type EmployerRow = {
   id: string;
+  user_id?: string | null;
   group_id: string;
   name: string;
   normalized_name: string;
@@ -31,6 +35,7 @@ type EmployerRow = {
 
 type ReceivableRow = {
   id: string;
+  auth_user_id?: string;
   app_user_id: string;
   group_id: string;
   employer_id?: string | null;
@@ -50,6 +55,7 @@ type ReceivableRow = {
 
 type PaymentRow = {
   id: string;
+  user_id?: string | null;
   group_id: string;
   employer_id: string | null;
   amount: number | string;
@@ -65,20 +71,84 @@ type PaymentItemRow = {
   applied_amount: number | string;
 };
 
-export function getEmployersStorageKey(groupId: string) {
-  return `financeos:employers:${groupId}`;
+type OwnerScope = "user" | "group";
+
+type LocalLedger = { receivables: Receivable[]; payments: Payment[]; paymentItems: PaymentItem[]; importedUsers: string[] };
+
+function readLocalLedger(profile: Profile): LocalLedger {
+  const stored = window.localStorage.getItem(`financeos:ledger:${profile.groupId}`);
+  const ledger = stored ? JSON.parse(stored) as LocalLedger : undefined;
+  if (ledger?.importedUsers?.includes(profile.appUserId)) return ledger;
+  const read = <T,>(key: string): T[] => JSON.parse(window.localStorage.getItem(key) ?? "[]") as T[];
+  const receivables = [...new Map([...(!ledger ? read<Receivable>(getGroupReceivablesStorageKey(profile.groupId)) : []), ...read<Receivable>(getReceivablesStorageKey(profile.appUserId)), ...(ledger?.receivables ?? [])].map((item) => [item.id, item])).values()];
+  const payments = [...new Map([...(!ledger ? read<Payment>(getPaymentsStorageKey(profile.groupId)) : []), ...read<Payment>(getPaymentsStorageKey(profile.groupId, profile.id)), ...(ledger?.payments ?? [])].map((item) => [item.id, item])).values()];
+  const paymentItems = [...new Map([...(!ledger ? read<PaymentItem>(getPaymentItemsStorageKey(profile.groupId)) : []), ...read<PaymentItem>(getPaymentItemsStorageKey(profile.groupId, profile.id)), ...(ledger?.paymentItems ?? [])].map((item) => [`${item.paymentId}:${item.receivableId}`, item])).values()];
+  return { receivables, payments, paymentItems, importedUsers: [...(ledger?.importedUsers ?? []), profile.appUserId] };
+}
+
+function writeLocalLedger(profile: Profile, ledger: LocalLedger) {
+  // One storage write commits titles, payments and allocations together.
+  window.localStorage.setItem(`financeos:ledger:${profile.groupId}`, JSON.stringify(ledger));
+}
+
+export async function settleReceivables(profile: Profile, useSupabase: boolean, targets: Receivable[], amount: number, receivedAt: string, notes: string) {
+  if (!targets.length || new Set(targets.map((item) => item.id)).size !== targets.length || !Number.isFinite(amount) || amount <= 0 || amount !== roundMoney(amount) || !/^\d{4}-\d{2}-\d{2}$/.test(receivedAt)) throw new Error("Confira o valor e a data do recebimento.");
+  const first = targets[0];
+  if (targets.some((item) => item.currency !== first.currency || item.employerId !== first.employerId || item.groupId !== profile.groupId || item.status !== "open")) throw new Error("Selecione títulos em aberto do mesmo patrão e moeda.");
+  if (amount > roundMoney(targets.reduce((sum, item) => sum + getReceivableBalance(item), 0))) throw new Error("O recebimento excede o saldo selecionado.");
+  const payment: Payment = { id: createEntityId("payment"), groupId: profile.groupId, employerId: first.employerId, currency: first.currency, amount: roundMoney(amount), receivedAt, notes: notes.trim() || undefined, createdAt: new Date().toISOString() };
+  let remaining = payment.amount;
+  const allocations = [...targets].sort((a, b) => (a.dueDate ?? a.createdAt).localeCompare(b.dueDate ?? b.createdAt) || a.id.localeCompare(b.id)).flatMap((item) => {
+    const appliedAmount = roundMoney(Math.min(getReceivableBalance(item), remaining));
+    remaining = roundMoney(remaining - appliedAmount);
+    return appliedAmount > 0 ? [{ paymentId: payment.id, receivableId: item.id, appliedAmount, expectedReceivedAmount: getReceivedAmount(item), expectedAmount: item.amount }] : [];
+  });
+  if (useSupabase) {
+    const client = getSupabaseBrowserClient();
+    if (!client) throw new Error("Conexão com o banco indisponível.");
+    const { error } = await client.rpc("record_receivable_payment", {
+      p_payment: { id: payment.id, group_id: payment.groupId, employer_id: payment.employerId ?? null, amount: payment.amount, currency: payment.currency, received_at: receivedAt, notes: payment.notes ?? null },
+      p_items: allocations.map((item) => ({ receivable_id: item.receivableId, applied_amount: item.appliedAmount, expected_received_amount: item.expectedReceivedAmount, expected_amount: item.expectedAmount }))
+    });
+    if (error) throw new Error(error.message.includes("record_receivable_payment") ? "O banco precisa da atualização de recebimentos antes de registrar pagamentos. Nenhuma baixa foi feita." : error.message);
+    return;
+  }
+  const commitLocal = () => {
+    const ledger = readLocalLedger(profile);
+    for (const target of targets) {
+      const current = ledger.receivables.find((item) => item.id === target.id);
+      if (!current || current.status !== target.status || getReceivedAmount(current) !== getReceivedAmount(target) || current.amount !== target.amount || current.currency !== target.currency || current.employerId !== target.employerId) throw new Error("O saldo mudou. Atualize a página antes de receber.");
+    }
+    const receivables = ledger.receivables.map((item) => {
+      const allocation = allocations.find((entry) => entry.receivableId === item.id);
+      if (!allocation) return item;
+      const receivedAmount = roundMoney(getReceivedAmount(item) + allocation.appliedAmount);
+      return { ...item, receivedAmount, paymentId: payment.id, receivedAt, status: receivedAmount >= item.amount ? "received" as const : "open" as const, updatedAt: payment.createdAt };
+    });
+    writeLocalLedger(profile, { ...ledger, receivables, payments: [payment, ...ledger.payments], paymentItems: [...ledger.paymentItems, ...allocations] });
+  };
+  if (typeof document !== "undefined" && navigator.locks) await navigator.locks.request(`financeos:ledger:${profile.groupId}`, async () => commitLocal());
+  else commitLocal();
+}
+
+export function getEmployersStorageKey(groupId: string, userId?: string) {
+  return userId ? `financeos:employers:${groupId}:${userId}` : `financeos:employers:${groupId}`;
 }
 
 export function getReceivablesStorageKey(appUserId: string) {
   return `financeos:receivables:${appUserId}`;
 }
 
-function getPaymentsStorageKey(groupId: string) {
-  return `financeos:payments:${groupId}`;
+function getGroupReceivablesStorageKey(groupId: string) {
+  return `financeos:receivables:${groupId}:group`;
 }
 
-function getPaymentItemsStorageKey(groupId: string) {
-  return `financeos:payment-items:${groupId}`;
+function getPaymentsStorageKey(groupId: string, userId?: string) {
+  return userId ? `financeos:payments:${groupId}:${userId}` : `financeos:payments:${groupId}`;
+}
+
+function getPaymentItemsStorageKey(groupId: string, userId?: string) {
+  return userId ? `financeos:payment-items:${groupId}:${userId}` : `financeos:payment-items:${groupId}`;
 }
 
 async function getAuthUserId() {
@@ -117,9 +187,10 @@ export function toEmployer(row: EmployerRow): Employer {
   };
 }
 
-export function toEmployerRow(employer: Employer) {
+export function toEmployerRow(employer: Employer, authUserId?: string) {
   return {
     id: employer.id,
+    ...(authUserId ? { user_id: authUserId } : {}),
     group_id: employer.groupId,
     name: employer.name,
     normalized_name: employer.normalizedName,
@@ -139,6 +210,7 @@ export function toEmployerRow(employer: Employer) {
 export function toReceivable(row: ReceivableRow): Receivable {
   return {
     id: row.id,
+    authUserId: row.auth_user_id,
     appUserId: row.app_user_id,
     groupId: row.group_id,
     employerId: row.employer_id ?? undefined,
@@ -160,7 +232,7 @@ export function toReceivable(row: ReceivableRow): Receivable {
 export function toReceivableRow(item: Receivable, authUserId: string) {
   return {
     id: item.id,
-    auth_user_id: authUserId,
+    auth_user_id: item.authUserId ?? authUserId,
     app_user_id: item.appUserId,
     group_id: item.groupId,
     employer_id: item.employerId ?? null,
@@ -199,19 +271,34 @@ export function toPaymentItem(row: PaymentItemRow): PaymentItem {
   };
 }
 
-export async function loadEmployers(profile: Profile, useSupabase: boolean) {
+export async function loadEmployers(profile: Profile, useSupabase: boolean, scope: OwnerScope = "user") {
   if (!useSupabase) {
-    const stored = window.localStorage.getItem(getEmployersStorageKey(profile.groupId));
+    if (scope === "group") {
+      const prefix = getEmployersStorageKey(profile.groupId);
+      const rows: Employer[] = [];
+      for (let index = 0; index < window.localStorage.length; index += 1) {
+        const key = window.localStorage.key(index);
+        if (key === prefix || key?.startsWith(`${prefix}:`)) rows.push(...JSON.parse(window.localStorage.getItem(key) ?? "[]") as Employer[]);
+      }
+      return [...new Map(rows.filter((item) => item.groupId === profile.groupId).map((item) => [item.id, item])).values()];
+    }
+    const stored = window.localStorage.getItem(getEmployersStorageKey(profile.groupId, scope === "user" ? profile.id : undefined));
     return stored ? (JSON.parse(stored) as Employer[]) : [];
   }
 
   const client = getSupabaseBrowserClient();
 
   if (!client) {
-    return [];
+    throw new Error("Conexão com o banco indisponível.");
   }
 
-  const { data, error } = await client.from("employers").select("*").eq("group_id", profile.groupId).order("name", { ascending: true });
+  let query = client.from("employers").select("*").eq("group_id", profile.groupId);
+
+  if (scope === "user") {
+    query = query.eq("user_id", profile.id);
+  }
+
+  const { data, error } = await query.order("name", { ascending: true });
 
   if (error) {
     throw new Error(error.message);
@@ -220,65 +307,78 @@ export async function loadEmployers(profile: Profile, useSupabase: boolean) {
   return ((data ?? []) as EmployerRow[]).map(toEmployer);
 }
 
-export async function persistEmployer(profile: Profile, useSupabase: boolean, employer: Employer) {
+export async function persistEmployer(profile: Profile, useSupabase: boolean, employer: Employer, scope: OwnerScope = "user") {
   if (!useSupabase) {
-    const employers = await loadEmployers(profile, false);
+    const employers = await loadEmployers(profile, false, scope);
     const next = employers.some((item) => item.id === employer.id)
       ? employers.map((item) => (item.id === employer.id ? employer : item))
       : [employer, ...employers];
-    window.localStorage.setItem(getEmployersStorageKey(profile.groupId), JSON.stringify(next));
+    window.localStorage.setItem(getEmployersStorageKey(profile.groupId, scope === "user" ? profile.id : undefined), JSON.stringify(next));
     return;
   }
 
   const client = getSupabaseBrowserClient();
 
   if (!client) {
-    return;
+    throw new Error("Conexão com o banco indisponível.");
   }
 
-  const { error } = await client.from("employers").upsert(toEmployerRow(employer));
+  const authUserId = await getAuthUserId();
+  const { error } = await client.from("employers").upsert(toEmployerRow(employer, scope === "user" ? authUserId : undefined));
 
   if (error) {
     throw new Error(error.message);
   }
 }
 
-export async function deleteEmployer(profile: Profile, useSupabase: boolean, employerId: string) {
+export async function deleteEmployer(profile: Profile, useSupabase: boolean, employerId: string, scope: OwnerScope = "user") {
   if (!useSupabase) {
-    const employers = await loadEmployers(profile, false);
-    window.localStorage.setItem(getEmployersStorageKey(profile.groupId), JSON.stringify(employers.filter((item) => item.id !== employerId)));
+    const employers = await loadEmployers(profile, false, scope);
+    window.localStorage.setItem(getEmployersStorageKey(profile.groupId, scope === "user" ? profile.id : undefined), JSON.stringify(employers.filter((item) => item.id !== employerId)));
     return;
   }
 
   const client = getSupabaseBrowserClient();
 
   if (!client) {
-    return;
+    throw new Error("Conexão com o banco indisponível.");
   }
 
-  const { error } = await client.from("employers").delete().eq("id", employerId).eq("group_id", profile.groupId);
+  let query = client.from("employers").delete().eq("id", employerId).eq("group_id", profile.groupId);
+
+  if (scope === "user") {
+    query = query.eq("user_id", profile.id);
+  }
+
+  const { error } = await query;
 
   if (error) {
     throw new Error(error.message);
   }
 }
 
-export async function loadReceivables(profile: Profile, useSupabase: boolean) {
+export async function loadReceivables(profile: Profile, useSupabase: boolean, scope: OwnerScope = "group") {
   if (!useSupabase) {
-    const stored = window.localStorage.getItem(getReceivablesStorageKey(profile.appUserId));
-    return stored ? (JSON.parse(stored) as Receivable[]) : [];
+    const items = readLocalLedger(profile).receivables;
+    return scope === "user" ? items.filter((item) => item.appUserId === profile.appUserId) : items;
   }
 
   const client = getSupabaseBrowserClient();
 
   if (!client) {
-    return [];
+    throw new Error("Conexão com o banco indisponível.");
   }
 
-  const { data, error } = await client
+  let query = client
     .from("receivables")
     .select("*")
-    .eq("group_id", profile.groupId)
+    .eq("group_id", profile.groupId);
+
+  if (scope === "user") {
+    query = query.eq("auth_user_id", profile.id);
+  }
+
+  const { data, error } = await query
     .order("due_date", { ascending: true })
     .order("created_at", { ascending: false });
 
@@ -291,7 +391,8 @@ export async function loadReceivables(profile: Profile, useSupabase: boolean) {
 
 export async function persistReceivables(profile: Profile, useSupabase: boolean, receivables: Receivable[]) {
   if (!useSupabase) {
-    window.localStorage.setItem(getReceivablesStorageKey(profile.appUserId), JSON.stringify(receivables));
+    const ledger = readLocalLedger(profile);
+    writeLocalLedger(profile, { ...ledger, receivables: [...new Map([...ledger.receivables, ...receivables].map((item) => [item.id, item])).values()] });
     return;
   }
 
@@ -302,7 +403,7 @@ export async function persistReceivables(profile: Profile, useSupabase: boolean,
   const client = getSupabaseBrowserClient();
 
   if (!client) {
-    return;
+    throw new Error("Conexão com o banco indisponível.");
   }
 
   const authUserId = await getAuthUserId();
@@ -313,16 +414,22 @@ export async function persistReceivables(profile: Profile, useSupabase: boolean,
   }
 }
 
-export async function persistReceivable(profile: Profile, useSupabase: boolean, receivable: Receivable) {
+export async function persistReceivable(profile: Profile, useSupabase: boolean, receivable: Receivable, expectedUpdatedAt?: string) {
   if (useSupabase) {
     const client = getSupabaseBrowserClient();
 
     if (!client) {
-      return;
-    }
+    throw new Error("Conexão com o banco indisponível.");
+  }
 
     const authUserId = await getAuthUserId();
-    const { error } = await client.from("receivables").upsert(toReceivableRow(receivable, authUserId));
+    if (expectedUpdatedAt) {
+      const { data, error } = await client.from("receivables").update(toReceivableRow(receivable, authUserId)).eq("id", receivable.id).eq("group_id", profile.groupId).eq("updated_at", expectedUpdatedAt).select("id");
+      if (error) throw new Error(error.message);
+      if (!data?.length) throw new Error("Este título mudou. Atualize a página antes de editar.");
+      return;
+    }
+    const { error } = await client.from("receivables").insert(toReceivableRow(receivable, authUserId));
 
     if (error) {
       throw new Error(error.message);
@@ -332,6 +439,7 @@ export async function persistReceivable(profile: Profile, useSupabase: boolean, 
   }
 
   const current = await loadReceivables(profile, useSupabase);
+  if (expectedUpdatedAt && current.find((item) => item.id === receivable.id)?.updatedAt !== expectedUpdatedAt) throw new Error("Este título mudou. Atualize a página antes de editar.");
   const next = current.some((item) => item.id === receivable.id)
     ? current.map((item) => (item.id === receivable.id ? receivable : item))
     : [receivable, ...current];
@@ -340,42 +448,46 @@ export async function persistReceivable(profile: Profile, useSupabase: boolean, 
 
 export async function deleteReceivable(profile: Profile, useSupabase: boolean, item: Receivable) {
   if (!useSupabase) {
-    const current = await loadReceivables(profile, false);
-    await persistReceivables(profile, false, current.filter((receivable) => receivable.id !== item.id));
+    const ledger = readLocalLedger(profile);
+    if (getReceivedAmount(ledger.receivables.find((row) => row.id === item.id) ?? item) > 0) throw new Error("Títulos com recebimentos ficam preservados no histórico.");
+    writeLocalLedger(profile, { ...ledger, receivables: ledger.receivables.filter((row) => row.id !== item.id) });
     return;
   }
 
   const client = getSupabaseBrowserClient();
 
   if (!client) {
-    return;
+    throw new Error("Conexão com o banco indisponível.");
   }
 
-  const { error } = await client.from("receivables").delete().eq("id", item.id).eq("group_id", profile.groupId);
+  const { data, error } = await client.from("receivables").delete().eq("id", item.id).eq("group_id", profile.groupId).eq("status", "open").eq("received_amount", 0).select("id");
 
   if (error) {
     throw new Error(error.message);
   }
+  if (!data?.length) throw new Error("Este título mudou ou já tem recebimentos. Atualize a página.");
 }
 
-export async function loadPayments(profile: Profile, useSupabase: boolean) {
+export async function loadPayments(profile: Profile, useSupabase: boolean, scope: OwnerScope = "group") {
   if (!useSupabase) {
-    const payments = window.localStorage.getItem(getPaymentsStorageKey(profile.groupId));
-    const paymentItems = window.localStorage.getItem(getPaymentItemsStorageKey(profile.groupId));
-    return {
-      payments: payments ? (JSON.parse(payments) as Payment[]) : [],
-      paymentItems: paymentItems ? (JSON.parse(paymentItems) as PaymentItem[]) : []
-    };
+    const { payments, paymentItems } = readLocalLedger(profile);
+    return { payments, paymentItems };
   }
 
   const client = getSupabaseBrowserClient();
 
   if (!client) {
-    return { payments: [], paymentItems: [] };
+    throw new Error("Conexão com o banco indisponível.");
+  }
+
+  let paymentsQuery = client.from("payments").select("*").eq("group_id", profile.groupId);
+
+  if (scope === "user") {
+    paymentsQuery = paymentsQuery.eq("user_id", profile.id);
   }
 
   const [{ data: payments, error: paymentsError }, { data: paymentItems, error: itemsError }] = await Promise.all([
-    client.from("payments").select("*").eq("group_id", profile.groupId).order("received_at", { ascending: false }),
+    paymentsQuery.order("received_at", { ascending: false }),
     client.from("payment_items").select("*")
   ]);
 
@@ -387,64 +499,36 @@ export async function loadPayments(profile: Profile, useSupabase: boolean) {
     throw new Error(itemsError.message);
   }
 
+  const mappedPayments = ((payments ?? []) as PaymentRow[]).map(toPayment);
+  const paymentIds = new Set(mappedPayments.map((payment) => payment.id));
+
   return {
-    payments: ((payments ?? []) as PaymentRow[]).map(toPayment),
-    paymentItems: ((paymentItems ?? []) as PaymentItemRow[]).map(toPaymentItem)
+    payments: mappedPayments,
+    paymentItems: ((paymentItems ?? []) as PaymentItemRow[]).map(toPaymentItem).filter((item) => paymentIds.has(item.paymentId))
   };
 }
 
-export async function persistPayment(profile: Profile, useSupabase: boolean, payment: Payment, items: PaymentItem[]) {
-  if (!useSupabase) {
-    const current = await loadPayments(profile, false);
-    window.localStorage.setItem(getPaymentsStorageKey(profile.groupId), JSON.stringify([payment, ...current.payments]));
-    window.localStorage.setItem(getPaymentItemsStorageKey(profile.groupId), JSON.stringify([...items, ...current.paymentItems]));
-    return;
-  }
-
-  const client = getSupabaseBrowserClient();
-
-  if (!client) {
-    return;
-  }
-
-  const { error: paymentError } = await client.from("payments").insert({
-    id: payment.id,
-    group_id: payment.groupId,
-    employer_id: payment.employerId ?? null,
-    amount: payment.amount,
-    currency: payment.currency,
-    received_at: payment.receivedAt,
-    notes: payment.notes ?? null,
-    created_at: payment.createdAt
-  });
-
-  if (paymentError) {
-    throw new Error(paymentError.message);
-  }
-
-  const { error: itemsError } = await client.from("payment_items").insert(
-    items.map((item) => ({
-      payment_id: item.paymentId,
-      receivable_id: item.receivableId,
-      applied_amount: item.appliedAmount
-    }))
-  );
-
-  if (itemsError) {
-    throw new Error(itemsError.message);
-  }
-}
-
-export async function migrateLegacyReceivables(profile: Profile, useSupabase: boolean, employers: Employer[], receivables: Receivable[]) {
+export async function migrateLegacyReceivables(profile: Profile, useSupabase: boolean, employers: Employer[], receivables: Receivable[], scope: OwnerScope = "user") {
   const migration = migrateEmployersFromNames(receivables, employers, profile.groupId);
   const changedReceivables = migration.records.filter((item, index) => item.employerId !== receivables[index]?.employerId);
 
   if (migration.createdEmployers.length > 0) {
-    await Promise.all(migration.createdEmployers.map((employer) => persistEmployer(profile, useSupabase, employer)));
+    await Promise.all(migration.createdEmployers.map((employer) => persistEmployer(profile, useSupabase, employer, scope)));
   }
 
   if (changedReceivables.length > 0) {
-    await persistReceivables(profile, useSupabase, migration.records);
+    if (useSupabase) {
+      const client = getSupabaseBrowserClient();
+      if (!client) throw new Error("Conexão com o banco indisponível.");
+      for (const item of changedReceivables) {
+        const { error } = await client.from("receivables").update({ employer_id: item.employerId }).eq("id", item.id).eq("group_id", profile.groupId).is("employer_id", null);
+        if (error) throw new Error(error.message);
+      }
+    } else {
+      const ledger = readLocalLedger(profile);
+      const links = new Map(changedReceivables.map((item) => [item.id, item.employerId]));
+      writeLocalLedger(profile, { ...ledger, receivables: ledger.receivables.map((item) => !item.employerId && links.has(item.id) ? { ...item, employerId: links.get(item.id) } : item) });
+    }
   }
 
   return {

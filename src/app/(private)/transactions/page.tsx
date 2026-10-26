@@ -26,8 +26,8 @@ export default function TransactionsPage() {
   const [sort, setSort] = useState<NonNullable<TransactionFilters["sort"]>>("newest");
   const [filtered, setFiltered] = useState(allTransactions);
   const [loadingList, setLoadingList] = useState(false);
-  const { filters, setFilters, commitFilters } = useUrlTransactionFilters();
   const visibleWalletUsers = getVisibleWalletUsers(profile, walletUsers);
+  const { filters, setFilters, commitFilters } = useUrlTransactionFilters(profile.id, visibleWalletUsers, true);
 
   const categories = useMemo(() => {
     const names = allTransactions

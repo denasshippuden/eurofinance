@@ -19,7 +19,7 @@ import type {
   TransactionFilters,
   UserRole
 } from "@/lib/types";
-import { financeGroups, getUsersByGroup, getWalletUserName } from "@/lib/users";
+import { financeGroups, getUsersByGroup, getVisibleWalletUsers, getWalletUserName } from "@/lib/users";
 
 type TransactionRow = {
   id: string;
@@ -310,6 +310,14 @@ function getActorFromProfile(profile: Profile, fallback: AuthUser): AuthUser {
   };
 }
 
+function assertWalletAccess(actor: AuthUser, walletUserId: string) {
+  const allowed = getVisibleWalletUsers({ appUserId: actor.id, role: actor.role }, getUsersByGroup(actor.groupId));
+
+  if (!allowed.some((user) => user.id === walletUserId)) {
+    throw new Error("Carteira indisponivel para o usuario autenticado.");
+  }
+}
+
 async function getSessionContext(client: SupabaseClient, actor: AuthUser) {
   const authUserId = await getAuthUserId(client);
   const profile = await ensureProfile(client, authUserId, actor);
@@ -505,6 +513,7 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
 
     async addTransaction(input: TransactionDraft) {
       const { authUserId, actor: sessionActor } = await getSessionContext(client, actor);
+      assertWalletAccess(sessionActor, input.walletUserId);
       const { data, error } = await client
         .from("transactions")
         .insert({
@@ -528,6 +537,7 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
 
     async updateTransaction(id: string, input: TransactionDraft) {
       const { authUserId, actor: sessionActor } = await getSessionContext(client, actor);
+      assertWalletAccess(sessionActor, input.walletUserId);
       const { data, error } = await client
         .from("transactions")
         .update({
@@ -593,6 +603,7 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
 
     async addRecurringExpense(input) {
       const { actor: sessionActor } = await getSessionContext(client, actor);
+      assertWalletAccess(sessionActor, input.walletUserId);
       const { data, error } = await client
         .from("recurring_expenses")
         .insert({
@@ -614,6 +625,7 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
 
     async updateRecurringExpense(id, input) {
       const { actor: sessionActor } = await getSessionContext(client, actor);
+      assertWalletAccess(sessionActor, input.walletUserId);
       const { data, error } = await client
         .from("recurring_expenses")
         .update({
@@ -762,10 +774,11 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
       const { authUserId, actor: sessionActor } = await getSessionContext(client, actor);
       const snapshot = createMockSnapshot(sessionActor);
 
-      await client.from("transactions").delete().eq("group_id", sessionActor.groupId);
+      await client.from("transactions").delete().eq("user_id", authUserId);
 
+      const ownTransactions = snapshot.transactions.filter((transaction) => transaction.walletUserId === sessionActor.id);
       const { error } = await client.from("transactions").insert(
-        snapshot.transactions.map((transaction) => ({
+        ownTransactions.map((transaction) => ({
           ...toTransactionRow(
             {
               type: transaction.type,

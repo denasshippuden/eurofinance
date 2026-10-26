@@ -1,43 +1,75 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { normalizePeriod, type PeriodValue } from "@/lib/date-period";
+import type { FinanceUser } from "@/lib/types";
 
 interface UrlTransactionFilterState extends PeriodValue {
   walletUserId: string;
 }
 
-function readFiltersFromUrl(): UrlTransactionFilterState {
+export function getSelectedWalletStorageKey(userId: string) {
+  return `financeos:selected-wallet:${userId}`;
+}
+
+function isAllowedWallet(walletUserId: string, walletUsers: FinanceUser[], allowGroup: boolean) {
+  if (walletUserId === "all") {
+    return allowGroup;
+  }
+
+  return walletUsers.some((user) => user.id === walletUserId);
+}
+
+function getFallbackWallet(walletUsers: FinanceUser[], allowGroup: boolean) {
+  return allowGroup ? "all" : walletUsers[0]?.id ?? "all";
+}
+
+function normalizeWallet(walletUserId: string | null | undefined, walletUsers: FinanceUser[], allowGroup: boolean) {
+  const value = walletUserId || getFallbackWallet(walletUsers, allowGroup);
+  return isAllowedWallet(value, walletUsers, allowGroup) ? value : getFallbackWallet(walletUsers, allowGroup);
+}
+
+function readFiltersFromUrl(userId?: string, walletUsers: FinanceUser[] = [], allowGroup = true): UrlTransactionFilterState {
   if (typeof window === "undefined") {
-    return { walletUserId: "all" };
+    return { walletUserId: getFallbackWallet(walletUsers, allowGroup) };
   }
 
   const params = new URLSearchParams(window.location.search);
+  const storedWallet = userId ? window.localStorage.getItem(getSelectedWalletStorageKey(userId)) : null;
   const period = normalizePeriod({
     startDate: params.get("startDate") ?? undefined,
     endDate: params.get("endDate") ?? undefined
   });
 
   return {
-    walletUserId: params.get("wallet") || "all",
+    walletUserId: normalizeWallet(params.get("wallet") || storedWallet, walletUsers, allowGroup),
     ...period
   };
 }
 
-export function useUrlTransactionFilters() {
-  const [filters, setFilters] = useState<UrlTransactionFilterState>(() => readFiltersFromUrl());
+export function useUrlTransactionFilters(userId?: string, walletUsers: FinanceUser[] = [], allowGroup = true) {
+  const walletKey = useMemo(() => walletUsers.map((user) => user.id).join("|"), [walletUsers]);
+  const [filters, setFilters] = useState<UrlTransactionFilterState>(() => readFiltersFromUrl(userId, walletUsers, allowGroup));
 
   useEffect(() => {
     function syncFromHistory() {
-      setFilters(readFiltersFromUrl());
+      setFilters(readFiltersFromUrl(userId, walletUsers, allowGroup));
     }
 
     window.addEventListener("popstate", syncFromHistory);
     return () => window.removeEventListener("popstate", syncFromHistory);
-  }, []);
+  }, [allowGroup, userId, walletKey]);
+
+  useEffect(() => {
+    setFilters(readFiltersFromUrl(userId, walletUsers, allowGroup));
+  }, [allowGroup, userId, walletKey]);
 
   const commitFilters = useCallback((nextFilters: UrlTransactionFilterState) => {
-    const normalized = { ...nextFilters, ...normalizePeriod(nextFilters) };
+    const normalized = {
+      ...nextFilters,
+      ...normalizePeriod(nextFilters),
+      walletUserId: normalizeWallet(nextFilters.walletUserId, walletUsers, allowGroup)
+    };
     const params = new URLSearchParams(window.location.search);
 
     if (normalized.walletUserId && normalized.walletUserId !== "all") {
@@ -60,8 +92,11 @@ export function useUrlTransactionFilters() {
 
     const query = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+    if (userId) {
+      window.localStorage.setItem(getSelectedWalletStorageKey(userId), normalized.walletUserId);
+    }
     setFilters(normalized);
-  }, []);
+  }, [allowGroup, userId, walletKey]);
 
   return { filters, setFilters, commitFilters };
 }

@@ -23,6 +23,7 @@ export interface Employer {
 
 export interface Receivable {
   id: string;
+  authUserId?: string;
   appUserId: string;
   groupId: string;
   employerId?: string;
@@ -75,7 +76,28 @@ export function getEmployerDisplayName(employers: Employer[], employerId?: strin
 }
 
 export function getReceivableBalance(item: Receivable) {
-  return Math.max(item.amount - (item.receivedAmount ?? 0), 0);
+  return roundMoney(Math.max(item.amount - getReceivedAmount(item), 0));
+}
+
+export function roundMoney(value: number) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export function getReceivedAmount(item: Receivable) {
+  return item.status === "received" ? item.amount : Math.min(item.amount, Math.max(0, item.receivedAmount ?? 0));
+}
+
+export function getReceiptEvents(items: Receivable[], payments: Payment[], allocations: PaymentItem[]) {
+  const paymentMap = new Map(payments.map((payment) => [payment.id, payment]));
+  return items.flatMap((item) => {
+    const events = allocations.filter((allocation) => allocation.receivableId === item.id && paymentMap.has(allocation.paymentId)).map((allocation) => {
+      const payment = paymentMap.get(allocation.paymentId)!;
+      return { id: `${payment.id}:${item.id}`, employerId: item.employerId, currency: item.currency, amount: allocation.appliedAmount, date: payment.receivedAt, notes: payment.notes };
+    });
+    const legacy = roundMoney(getReceivedAmount(item) - events.reduce((sum, event) => sum + event.amount, 0));
+    if (legacy > 0) events.push({ id: `legacy:${item.id}`, employerId: item.employerId, currency: item.currency, amount: legacy, date: item.receivedAt ?? "", notes: "Recebimento anterior ao extrato" });
+    return events;
+  });
 }
 
 export function isReceivableOverdue(item: Receivable, today: string) {

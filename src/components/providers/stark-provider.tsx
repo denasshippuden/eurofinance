@@ -76,9 +76,20 @@ export function StarkProvider({ children }: { children: React.ReactNode }) {
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
   const [activeTip, setActiveTip] = useState<StarkTip | null>(null);
   const monthKey = getBusinessMonthKey();
+  const scopedTransactions = useMemo(
+    () => transactions.filter((transaction) => transaction.walletUserId === profile.appUserId),
+    [profile.appUserId, transactions]
+  );
+  const scopedRecurringExpenses = useMemo(
+    () => recurringExpenses.filter((item) => item.walletUserId === profile.appUserId),
+    [profile.appUserId, recurringExpenses]
+  );
 
   useEffect(() => {
     let mounted = true;
+    setStoredState(null);
+    setActiveTip(null);
+    setIsAssistantOpen(false);
     repository.current = createStarkRepository(scope);
 
     repository.current.load().then((state) => {
@@ -92,7 +103,7 @@ export function StarkProvider({ children }: { children: React.ReactNode }) {
     };
   }, [scope]);
 
-  const monthly = useMemo(() => getMonthlySummary(transactions, profile.defaultCurrency), [profile.defaultCurrency, transactions]);
+  const monthly = useMemo(() => getMonthlySummary(scopedTransactions, profile.defaultCurrency), [profile.defaultCurrency, scopedTransactions]);
 
   const activeMissions = useMemo(() => {
     if (!storedState) {
@@ -105,8 +116,8 @@ export function StarkProvider({ children }: { children: React.ReactNode }) {
       monthKey,
       monthlyIncome: monthly.income,
       monthlyExpenses: monthly.expenses,
-      transactionCount: transactions.length,
-      hasRecentTransactions: transactions.some((transaction) => {
+      transactionCount: scopedTransactions.length,
+      hasRecentTransactions: scopedTransactions.some((transaction) => {
         const age = Date.now() - new Date(`${transaction.date}T00:00:00`).getTime();
         return age >= 0 && age <= 7 * 86400000;
       }),
@@ -115,12 +126,12 @@ export function StarkProvider({ children }: { children: React.ReactNode }) {
       hasReviewedMonthlySummary: storedState.reviewedMonthlySummaryKeys.includes(monthKey),
       hasRecurringExpensesToReview:
         storedState.reviewedRecurringMonthKeys.includes(monthKey) ||
-        recurringExpenses.some((item) => item.status === "active" && item.autoGenerate),
+        scopedRecurringExpenses.some((item) => item.status === "active" && item.autoGenerate),
       createdByUserId: profile.role === "master" ? profile.appUserId : "system"
     };
 
     return buildAutomaticStarkMissions(context, storedState.claimedMissionIds);
-  }, [monthKey, monthly.expenses, monthly.income, profile.appUserId, profile.groupId, profile.role, recurringExpenses, storedState, transactions]);
+  }, [monthKey, monthly.expenses, monthly.income, profile.appUserId, profile.groupId, profile.role, scopedRecurringExpenses, scopedTransactions, storedState]);
 
   useEffect(() => {
     if (!activeTip && storedState) {
@@ -128,15 +139,15 @@ export function StarkProvider({ children }: { children: React.ReactNode }) {
         monthlyIncome: monthly.income,
         monthlyExpenses: monthly.expenses,
         monthlyBalance: monthly.net,
-        transactionCount: transactions.length,
+        transactionCount: scopedTransactions.length,
         hasRecentTransactions: activeMissions.some((mission) => mission.type === "reviewTransactions" && mission.progress > 0),
         hasWorkHoursThisMonth: activeMissions.some((mission) => mission.type === "completeWorkHours" && mission.progress > 0),
         hasReviewedMonthlySummary: storedState.reviewedMonthlySummaryKeys.includes(monthKey),
-        hasRecurringExpensesDueSoon: hasRecurringExpenseDueSoon(monthKey, recurringExpenses)
+        hasRecurringExpensesDueSoon: hasRecurringExpenseDueSoon(monthKey, scopedRecurringExpenses)
       });
       setActiveTip(tips[0] ?? null);
     }
-  }, [activeMissions, activeTip, monthKey, monthly.expenses, monthly.income, monthly.net, recurringExpenses, storedState, transactions.length]);
+  }, [activeMissions, activeTip, monthKey, monthly.expenses, monthly.income, monthly.net, scopedRecurringExpenses, scopedTransactions.length, storedState]);
 
   const persistState = useCallback(
     (updater: (current: StarkStoredState) => StarkStoredState) => {

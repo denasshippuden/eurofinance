@@ -318,10 +318,11 @@ export default function WorkHoursPage() {
       return [];
     }
 
+    const authUserId = await getAuthUserId();
     const { data, error } = await client
       .from("time_entries")
       .select("*")
-      .eq("app_user_id", profile.appUserId)
+      .eq("auth_user_id", authUserId)
       .order("work_date", { ascending: false });
 
     if (error) {
@@ -361,7 +362,8 @@ export default function WorkHoursPage() {
       return;
     }
 
-    const { error } = await client.from("time_entries").delete().eq("id", entry.id).eq("group_id", profile.groupId);
+    const authUserId = await getAuthUserId();
+    const { error } = await client.from("time_entries").delete().eq("id", entry.id).eq("auth_user_id", authUserId);
 
     if (error) {
       throw new Error(error.message);
@@ -397,14 +399,16 @@ export default function WorkHoursPage() {
   }
 
   function getExpectedPaymentDate(employer?: Employer, dateKey = today) {
-    if (!employer?.expectedPaymentDay) {
-      return dateKey;
-    }
-
-    const [year, month] = dateKey.split("-").map(Number);
-    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    const dueDay = Math.min(employer.expectedPaymentDay, lastDay);
-    return `${year}-${String(month).padStart(2, "0")}-${String(dueDay).padStart(2, "0")}`;
+    if (!employer) return undefined;
+    if (employer.paymentType === "daily") return dateKey;
+    if (employer.paymentType !== "monthly" && employer.paymentType !== "custom") return undefined;
+    if (!employer.expectedPaymentDay) return undefined;
+    const [year, month, day] = dateKey.split("-").map(Number);
+    const offset = employer.expectedPaymentDay < day ? 1 : 0;
+    const date = new Date(Date.UTC(year, month - 1 + offset, 1));
+    const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+    date.setUTCDate(Math.min(employer.expectedPaymentDay, lastDay));
+    return date.toISOString().slice(0, 10);
   }
 
   function handleDateFilterChange(value: string) {

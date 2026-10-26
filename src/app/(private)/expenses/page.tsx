@@ -16,10 +16,10 @@ import type { Transaction } from "@/lib/types";
 export default function ExpensesPage() {
   const { ensureRecurringExpensesForMonth, listTransactions, profile, walletUsers } = useFinance();
   const [editing, setEditing] = useState<Transaction | null>(null);
-  const { filters, setFilters, commitFilters } = useUrlTransactionFilters();
   const [expenses, setExpenses] = useState<Transaction[]>([]);
   const [loadingList, setLoadingList] = useState(false);
   const visibleWalletUsers = getVisibleWalletUsers(profile, walletUsers);
+  const { filters, setFilters, commitFilters } = useUrlTransactionFilters(profile.id, visibleWalletUsers, true);
   const walletLabel = filters.walletUserId === "all" ? "Grupo completo" : visibleWalletUsers.find((user) => user.id === filters.walletUserId)?.name;
 
   async function reloadExpenses(nextFilters = filters) {
