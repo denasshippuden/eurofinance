@@ -88,6 +88,9 @@ create table if not exists public.refunds (
 );
 create index if not exists refunds_group_status_idx on public.refunds(group_id, status, updated_at desc);
 alter table public.refunds enable row level security;
+-- Do not depend on the project's implicit default grants for this new table.
+revoke all on public.refunds from public, anon, authenticated;
+grant select, insert, update, delete on public.refunds to authenticated;
 drop policy if exists "Refunds belong to group" on public.refunds;
 create policy "Refunds belong to group" on public.refunds for all to authenticated
 using (exists(select 1 from public.profiles where id = auth.uid() and group_id = refunds.group_id))

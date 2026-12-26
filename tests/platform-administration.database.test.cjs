@@ -18,6 +18,12 @@ test('PostgreSQL: roles, explicit assignments, revocation, audit and preservatio
   try {
     await db.exec(`create role anon; create role authenticated; create role supabase_admin;
       create schema auth;
+      -- Minimal Supabase Storage schema; storage HTTP uploads are tested separately.
+      create schema storage;
+      create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+      create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text);
+      create function storage.foldername(name text) returns text[] language sql immutable as $$ select (string_to_array(name,'/'))[1:array_length(string_to_array(name,'/'),1)-1] $$;
+      alter table storage.objects enable row level security;
       create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb default '{}',raw_app_meta_data jsonb default '{}');
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
       grant usage on schema public,auth to anon,authenticated;`);
@@ -25,6 +31,8 @@ test('PostgreSQL: roles, explicit assignments, revocation, audit and preservatio
     await db.exec('grant all on all tables in schema public to authenticated;');
     const installation=fs.readFileSync(path.join(__dirname,'../supabase/activate_administration.sql'),'utf8');
     await db.exec(installation);
+    assert.equal((await db.query("select public,file_size_limit from storage.buckets where id='refund-photos'")).rows[0].public,false);
+    assert.equal((await db.query("select to_regprocedure('public.record_receivable_payment(jsonb,jsonb)') is not null as installed")).rows[0].installed,true);
     for (const [n,role,group] of [[1,'master','group-a'],[2,'manager','group-a'],[3,'member','group-a'],[4,'member','group-a'],[5,'member','group-b']]) {
       await db.query('insert into auth.users(id,email,raw_app_meta_data) values($1,$2,$3)',[id(n),`test${n}@example.test`,{financeos:{app_user_id:`test-${n}`,group_id:group,role}}]);
     }
@@ -33,6 +41,11 @@ test('PostgreSQL: roles, explicit assignments, revocation, audit and preservatio
     const original=(await db.query('select id,auth_user_id,app_user_id,group_id,clock_in_time,clock_out_time from public.time_entries order by id')).rows;
     // Applying the complete upgrade twice must preserve existing hours and IDs.
     await db.exec(installation);
+    await as(worker,`insert into public.refunds(id,group_id,created_by_user_id,created_by_name,owner_name,description,amount,currency)
+      values('refund-test','group-a','test-3','Worker','Worker','Synthetic refund',10,'EUR')`);
+    assert.equal((await as(worker,"select id from public.refunds where id='refund-test'")).rows.length,1);
+    assert.equal((await as(outsider,"select id from public.refunds where id='refund-test'")).rows.length,0);
+    await db.exec('reset role');
     await db.query(`insert into public.transactions(user_id,group_id,wallet_user_id,wallet_user_name,type,description,amount,currency,category,date)
       values($1,'group-a','test-3','Worker','expense','Personal example',10,'EUR','Other','2026-01-02')`,[worker]);
     assert.equal((await as(worker,'select * from public.transactions')).rows.length,1);

@@ -14,7 +14,7 @@ As restrições de carteira, jornadas e títulos são verificadas no PostgreSQL,
 
 ## Ativação
 
-`npm run db:administration` gera [activate_administration.sql](../supabase/activate_administration.sql) com as regras de identidade, gerência, administração e confirmações em uma transação. Não executa a migração remota. O script verifica no final que IDs, donos e horários preexistentes não mudaram e reverte tudo se houver divergência. Não executar `schema.sql` para ativar um banco existente.
+`npm run db:administration` gera [activate_administration.sql](../supabase/activate_administration.sql) com as regras de identidade, fluxo financeiro (estornos, bucket privado de comprovantes e baixa de títulos), gerência, administração e confirmações em uma transação. Não executa a migração remota. O script verifica no final que IDs, donos e horários preexistentes não mudaram e reverte tudo se houver divergência. Não executar `schema.sql` para ativar um banco existente.
 
 Antes da execução, confirmar o projeto correto no Supabase, ter um backup e revisar as permissões e dependências. `identity_permissions.sql` possui verificações que interrompem a instalação se o ambiente tiver privilégios inseguros ou triggers inesperados. Não remover essas verificações para fazer passar. A migração não promove usuários automaticamente; mantém o ADM existente. A criação e o provisionamento inicial de contas continuam sendo administrativos pelo Auth, com `app_metadata.financeos` validado.
 
