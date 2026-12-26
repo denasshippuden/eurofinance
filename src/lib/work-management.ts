@@ -13,6 +13,9 @@ export interface WorkWorkspace { people: WorkPerson[]; assignments: WorkAssignme
 interface LocalWorkLedger { entries: WorkEntry[]; imported: string[]; assignments: WorkAssignment[]; payments: WorkHourPayment[]; audit: WorkHourAudit[] }
 export interface WorkAdjustment { clockIn: string; clockOut: string; interval: number; paymentType: "hourly" | "daily"; rate: number; reason: string }
 export interface WorkPaymentDraft { requestId: string; amount: number; currency: Currency; paidOn: string; method: string; reference: string }
+export class WorkManagementSetupError extends Error {
+  constructor(){super("A gerência de equipe aguarda ativação no servidor. As suas jornadas continuam disponíveis em Horas trabalhadas.");this.name="WorkManagementSetupError";}
+}
 
 const localKey = (group: string) => `euroap:work-management:${group}`;
 const cloudMode = () => process.env.NEXT_PUBLIC_DATA_SOURCE === "supabase";
@@ -131,7 +134,8 @@ export async function loadWorkWorkspace(profile: Profile, month: string): Promis
   }
   const client = clientRequired();
   const { data: people, error: rosterError } = await client.rpc("work_management_roster");
-  if (rosterError) throw new Error("A gerência de horas ainda não está disponível. Solicite ao responsável a atualização do sistema e tente novamente.");
+  if(rosterError?.code==="PGRST202" || rosterError?.code==="42883")throw new WorkManagementSetupError();
+  if (rosterError) throw new Error("Não foi possível consultar a equipe. Verifique a conexão e o acesso com o responsável pelo sistema.");
   const end = new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
   const entries: ManagedWorkEntry[] = [];
   for (let offset=0;;offset+=500) {

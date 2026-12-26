@@ -18,6 +18,7 @@ import { formatMoney, parseAmount } from "@/lib/format";
 import { formatPdfDate, formatPdfDateTime, formatPdfMoney, getPdfHtmlLang, pdfLanguageLabels, type PdfLanguage } from "@/lib/pdf-language";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { loadOwnLocalWorkEntries, saveOwnLocalWorkEntries, loadOwnWorkPayments, type WorkHourPayment } from "@/lib/work-management";
+import { loadWorkHoursResources } from "@/lib/work-hours-resources";
 import {
   BELGIUM_TIME_ZONE,
   DAILY_CLOSING_TIME,
@@ -225,6 +226,8 @@ export default function WorkHoursPage() {
   const { profile } = useFinance();
   const { markWorkHoursRecorded } = useStark();
   const [entries, setEntries] = useState<WorkEntry[]>([]);
+  const [entriesLoaded,setEntriesLoaded]=useState(false);
+  const [resourceWarnings,setResourceWarnings]=useState<Record<string,string>>({});
   const [workPayments, setWorkPayments] = useState<WorkHourPayment[]>([]);
   const [employers, setEmployers] = useState<Employer[]>([]);
   const [selectedEmployerId, setSelectedEmployerId] = useState("");
@@ -281,7 +284,7 @@ export default function WorkHoursPage() {
   const periodValue = selectedPeriodEntries.reduce((total, entry) => total + getEntryAmount(entry, fallbackHourlyRate), 0);
   const selectedPeriodLabel = selectedDateFilter ? formatBelgiumDate(selectedDateFilter) : periodScope === "all" ? "Geral" : formatBelgiumDate(`${selectedMonth}-01`);
   const isAfterClosing = currentBelgiumTime >= DAILY_CLOSING_TIME;
-  const canStartToday = !todayEntry && !isAfterClosing;
+  const canStartToday = entriesLoaded && !todayEntry && !isAfterClosing;
 
   useEffect(() => {
     if (selectedMonthEntries.length > 0) {
@@ -317,17 +320,14 @@ export default function WorkHoursPage() {
     }
 
     const authUserId = await getAuthUserId();
-    const { data, error } = await client
-      .from("time_entries")
-      .select("*")
-      .eq("auth_user_id", authUserId)
-      .order("work_date", { ascending: false });
-
-    if (error) {
-      throw new Error(error.message);
+    const rows:WorkEntry[]=[];
+    for(let offset=0;;offset+=500) {
+      const {data,error}=await client.from("time_entries").select("*").eq("auth_user_id",authUserId).order("work_date",{ascending:false}).order("id").range(offset,offset+499);
+      if(error)throw new Error(error.message);
+      rows.push(...((data??[]) as WorkEntryRow[]).map(toWorkEntry));
+      if((data?.length??0)<500)break;
     }
-
-    return ((data ?? []) as WorkEntryRow[]).map(toWorkEntry);
+    return rows;
   }
 
   async function persistEntry(entry: WorkEntry, expectedEntry = entries.find((item) => item.id === entry.id)) {
@@ -451,35 +451,26 @@ export default function WorkHoursPage() {
 
   useEffect(() => {
     let mounted = true;
-
-    async function run() {
-      try {
-        const [loadedEntries, loadedEmployers, payments] = await Promise.all([loadEntries(), loadEmployers(profile, useSupabase), loadOwnWorkPayments(profile)]);
-        const normalizedEntries = await normalizeEntries(loadedEntries);
-
-        if (mounted) {
-          setEntries(normalizedEntries);
-          setWorkPayments(payments);
-          setEmployers(loadedEmployers);
-          const queryEmployerId = new URLSearchParams(window.location.search).get("employerId");
-          const fallbackEmployerId = loadedEmployers.find((employer) => employer.active)?.id ?? "";
-          setSelectedEmployerId(queryEmployerId ?? fallbackEmployerId);
-        }
-      } catch (error) {
-        if (mounted) {
-          setMessage({
-            tone: "error",
-            text: getWorkHoursErrorMessage(error)
-          });
-        }
-      } finally {
-        if (mounted) {
-          setLoading(false);
-        }
+    setLoading(true);setEntriesLoaded(false);setEntries([]);setEmployers([]);setWorkPayments([]);setResourceWarnings({});
+    void loadWorkHoursResources({entries:loadEntries,employers:()=>loadEmployers(profile,useSupabase,"group"),payments:()=>loadOwnWorkPayments(profile)},{
+      entries(loadedEntries) {
+        if(!mounted)return;
+        setEntries(loadedEntries);setEntriesLoaded(true);setLoading(false);
+        void normalizeEntries(loadedEntries).then(normalized=>{if(mounted)setEntries(current=>current===loadedEntries?normalized:current);}).catch(()=>{if(mounted)setResourceWarnings(current=>({...current,closing:"Alguns pontos não puderam ser encerrados automaticamente. As jornadas carregadas continuam visíveis e foram preservadas."}));});
+      },
+      employers(loadedEmployers) {
+        if(!mounted)return;
+        setEmployers(loadedEmployers);
+        const queryEmployerId=new URLSearchParams(window.location.search).get("employerId");
+        setSelectedEmployerId(queryEmployerId??loadedEmployers.find(employer=>employer.active)?.id??"");
+      },
+      payments(payments) {if(mounted)setWorkPayments(payments);},
+      error(resource,error) {
+        if(!mounted)return;
+        if(resource==="entries") {setLoading(false);setMessage({tone:"error",text:"Não foi possível carregar suas horas. Os registros não foram apagados. Use Atualizar jornadas para tentar novamente."});}
+        else setResourceWarnings(current=>({...current,[resource]:resource==="employers"?"Não foi possível carregar os patrões. As horas são carregadas separadamente; novos pontos dependem da escolha de um patrão.":"Não foi possível consultar os pagamentos de horas. A exibição das jornadas foi mantida."}));
       }
-    }
-
-    void run();
+    });
 
     return () => {
       mounted = false;
@@ -492,6 +483,7 @@ export default function WorkHoursPage() {
   }, [profile.appUserId]);
 
   useEffect(() => {
+    if(!entriesLoaded)return;
     const timer = window.setInterval(() => {
       setCurrentBelgiumTime(getBelgiumTime());
       setEntries((current) => {
@@ -514,7 +506,7 @@ export default function WorkHoursPage() {
     }, 60000);
 
     return () => window.clearInterval(timer);
-  }, [profile.appUserId, useSupabase]);
+  }, [profile.appUserId, useSupabase,entriesLoaded]);
 
   async function handlePunch() {
     setSubmitting(true);
@@ -579,6 +571,7 @@ export default function WorkHoursPage() {
   }
 
   function startEdit(date: string) {
+    if(!entriesLoaded){setMessage({tone:"error",text:"Aguarde o carregamento das horas ou atualize a página antes de editar."});return;}
     const entry = entriesByDate.get(date);
     if (entry && workPayments.some((payment) => payment.workEntryId === entry.id)) {
       setMessage({tone:"success",text:"Esta jornada tem pagamento registrado e está disponível somente para consulta."});
@@ -919,6 +912,8 @@ export default function WorkHoursPage() {
       </header>
 
       {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
+      {Object.entries(resourceWarnings).map(([key,text])=><Notice key={key} tone="warning">{text}</Notice>)}
+      {entriesLoaded&&<p className="text-sm text-muted">{entries.length} {entries.length===1?"jornada carregada":"jornadas carregadas"} · {selectedMonthEntries.length} neste mês. {selectedMonthEntries.length===0&&entries.length>0?<button type="button" className="font-medium underline" onClick={showAllEntries}>Ver resumo geral das horas existentes</button>:null}</p>}
       {workPayments.length > 0 && <Card><CardHeader><CardTitle>Pagamentos das suas jornadas</CardTitle></CardHeader><CardContent className="space-y-3"><p className="text-sm text-muted">Pagamentos feitos por fora e registrados pela gerência. As jornadas pagas ficam disponíveis somente para consulta.</p>{workPayments.filter((payment) => selectedPeriodEntries.some((entry) => entry.id === payment.workEntryId)).map((payment) => <p key={payment.id} className="text-sm">{formatMoney(payment.amount,payment.currency)} · {formatBelgiumDate(payment.paidOn)} · {payment.method} · ref. {payment.reference}</p>)}</CardContent></Card>}
       {editingDate ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-background/80 p-4 backdrop-blur-sm">
@@ -1067,14 +1062,14 @@ export default function WorkHoursPage() {
               </Field>
               <div className="rounded-lg border border-border bg-elevated p-4">
                 <p className="text-xs uppercase text-muted">Total registrado</p>
-                <p className="mt-2 text-3xl font-semibold text-foreground">{formatDuration(periodMinutes)}</p>
+                <p className="mt-2 text-3xl font-semibold text-foreground">{entriesLoaded?formatDuration(periodMinutes):"—"}</p>
               </div>
               <div className="rounded-lg border border-border bg-elevated p-4">
                 <p className="flex items-center gap-2 text-xs uppercase text-muted">
                   <Banknote className="h-4 w-4" />
                   Valor estimado das jornadas
                 </p>
-                <p className="mt-2 text-3xl font-semibold text-foreground">{formatMoney(periodValue, profile.defaultCurrency)}</p>
+                <p className="mt-2 text-3xl font-semibold text-foreground">{entriesLoaded?formatMoney(periodValue, profile.defaultCurrency):"—"}</p>
               </div>
               {!hasValidHourlyRate ? <p className="text-xs leading-5 text-muted">Defina um valor da hora maior que zero para calcular o total financeiro.</p> : null}
             </CardContent>
@@ -1172,7 +1167,7 @@ export default function WorkHoursPage() {
                         <p>{getEmployerDisplayName(employers, entry.employerId)}</p>
                       </div>
                     ) : (
-                      <p className="mt-2 hidden truncate text-xs text-muted sm:block">Sem ponto</p>
+                      <p className="mt-2 hidden truncate text-xs text-muted sm:block">{entriesLoaded?"Sem ponto":loading?"Carregando...":"Não carregado"}</p>
                     )}
                   </div>
                 );

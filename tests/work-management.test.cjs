@@ -159,3 +159,13 @@ test('database migration contains server-side scope, immutable payments and rest
   assert.match(sql,/Horas já pagas não podem ser alteradas ou excluídas/);
   assert.match(sql,/Authorization fields in profiles are still client-writable/);
 });
+
+test('missing team management setup is distinguished from access failures and cannot block the personal clock',async()=>{
+  setup();process.env.NEXT_PUBLIC_DATA_SOURCE='supabase';
+  try {
+    client={rpc:async()=>({data:null,error:{code:'PGRST202'}})};
+    await assert.rejects(work.loadWorkWorkspace(manager,'2026-01'),error=>error instanceof work.WorkManagementSetupError);
+    client={rpc:async()=>({data:null,error:{code:'42501'}})};
+    await assert.rejects(work.loadWorkWorkspace(manager,'2026-01'),error=>!(error instanceof work.WorkManagementSetupError));
+  }finally{process.env.NEXT_PUBLIC_DATA_SOURCE='local';}
+});

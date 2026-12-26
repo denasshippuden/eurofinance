@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
@@ -12,7 +13,7 @@ import { SidePanel } from "@/components/ui/side-panel";
 import { MetricCard } from "@/components/finance/metric-card";
 import { formatMoney, formatDate, parseAmount } from "@/lib/format";
 import { formatDuration, getWorkMinutes, getBelgiumDateKey, createWorkEntryId } from "@/lib/work-hours";
-import { adjustManagedWorkEntry, assignWorkManager, canManageWorker, getWorkEntryAmount, loadWorkWorkspace, recordWorkHourPayment, setWorkManagerRole, type ManagedWorkEntry, type WorkWorkspace } from "@/lib/work-management";
+import { adjustManagedWorkEntry, assignWorkManager, canManageWorker, getWorkEntryAmount, loadWorkWorkspace, recordWorkHourPayment, setWorkManagerRole, WorkManagementSetupError, type ManagedWorkEntry, type WorkWorkspace } from "@/lib/work-management";
 import { currencies, type Currency, type Profile } from "@/lib/types";
 
 const actionLabels: Record<string,string> = { insert:"Horas registradas", update:"Horas ajustadas", delete:"Horas excluídas", assignment_saved:"Vínculo definido", assignment_removed:"Vínculo removido", role_changed:"Cargo alterado", payment_recorded:"Pagamento externo registrado" };
@@ -32,6 +33,7 @@ export function WorkManagementPanel({profile}: {profile: Profile}) {
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState<string|null>(null);
+  const [setupPending,setSetupPending]=useState(false);
   const [success,setSuccess] = useState<string|null>(null);
   const [limit,setLimit] = useState(40);
   const [editing,setEditing] = useState<ManagedWorkEntry|null>(null);
@@ -46,10 +48,10 @@ export function WorkManagementPanel({profile}: {profile: Profile}) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true); setWorkspace(null); setError(null); setLimit(40);
+    setLoading(true); setWorkspace(null); setError(null); setSetupPending(false);setLimit(40);
     loadWorkWorkspace(profile,month).then((data) => {
       if (active) { setWorkspace(data); setWorker((current) => current === "all" || data.people.some((p) => p.id===current) ? current : "all"); }
-    }).catch((failure) => { if(active) setError(failure instanceof Error?failure.message:"Não foi possível carregar a gerência."); })
+    }).catch((failure) => { if(active) {setSetupPending(failure instanceof WorkManagementSetupError);setError(failure instanceof Error?failure.message:"Não foi possível carregar a gerência.");} })
       .finally(() => { if(active) setLoading(false); });
     return () => {active=false;};
   },[profile,month,revision]);
@@ -80,7 +82,7 @@ export function WorkManagementPanel({profile}: {profile: Profile}) {
       <Button variant="secondary" disabled={busy||loading} onClick={() => setRevision((v) => v+1)}>Atualizar</Button>
     </header>
     {!cloud && <p className="rounded-lg border border-border bg-panel p-4 text-sm text-muted">Demonstração neste navegador. Os vínculos e registros não são compartilhados entre dispositivos.</p>}
-    <div aria-live="polite">{error && <Notice tone="error">{error}</Notice>}{success && <Notice tone="success">{success}</Notice>}</div>
+    <div aria-live="polite">{error && <Notice tone={setupPending?"warning":"error"}>{error}{setupPending&&<> <Link href="/work-hours" className="font-medium underline">Abrir minhas horas</Link></>}</Notice>}{success && <Notice tone="success">{success}</Notice>}</div>
     <div className="grid gap-4 sm:grid-cols-2">
       <Field label="Mês das jornadas"><Input type="month" value={month} disabled={busy} onChange={(event) => { if(event.target.value)setMonth(event.target.value); }}/></Field>
       <Field label="Usuário"><Select value={worker} disabled={loading||busy} onChange={(event) => {setWorker(event.target.value);setLimit(40);}}><option value="all">Todos os usuários designados</option>{workers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>

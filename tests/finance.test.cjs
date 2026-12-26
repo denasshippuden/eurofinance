@@ -218,3 +218,27 @@ test('manager identity is accepted only from the persisted provisioned profile',
   assert.equal(result.role,'manager');
   assert.equal(result.id,'manager-a');
 });
+
+test('shared employer reads and writes match the deployed group schema without a fabricated user_id column', async () => {
+  setup();const filters=[];let saved;
+  const query={select(){return this;},eq(key,value){filters.push([key,value]);return this;},order:async()=>({data:[{id:'employer-a',group_id:profile.groupId,name:'Patrão',default_daily_rate:80}],error:null}),delete(){return this;},upsert:async(row)=>{saved=row;return{error:null};},then(resolve,reject){return Promise.resolve({error:null}).then(resolve,reject);}};
+  client={from:(table)=>{assert.equal(table,'employers');return query;},auth:{getUser:async()=>({data:{user:{id:profile.id}},error:null})}};
+  assert.equal((await data.loadEmployers(profile,true))[0].id,'employer-a');
+  await data.persistEmployer(profile,true,{id:'employer-a',groupId:profile.groupId,name:'Patrão',normalizedName:'patrão',defaultDailyRate:80,paymentType:'daily',active:true});
+  await data.deleteEmployer(profile,true,'employer-a');
+  assert.ok(filters.some(([key,value])=>key==='group_id'&&value===profile.groupId));
+  assert.equal(filters.some(([key])=>key==='user_id'),false);assert.equal('user_id' in saved,false);
+});
+
+test('an explicitly requested private employer scope never widens to group data after an error', async () => {
+  setup();let requests=0;const filters=[];
+  client={from:()=>{requests++;return{select(){return this;},eq(key,value){filters.push([key,value]);return this;},order:async()=>({data:null,error:{code:'42703',message:'column employers.user_id does not exist'}})}}};
+  await assert.rejects(data.loadEmployers(profile,true,'user'),/user_id/);
+  assert.equal(requests,1);assert.ok(filters.some(([key,value])=>key==='user_id'&&value===profile.id));
+});
+
+test('employer payment history shows only allocations for the selected owner without changing ledger amounts', () => {
+  const ledger={payments:[{id:'p1',amount:100}],paymentItems:[{paymentId:'p1',receivableId:'mine',appliedAmount:25},{paymentId:'p1',receivableId:'other',appliedAmount:75}]};
+  const scoped=data.paymentsForReceivables(ledger,[{id:'mine'}]);
+  assert.equal(scoped.payments[0].amount,25);assert.equal(scoped.paymentItems.length,1);assert.equal(ledger.payments[0].amount,100);
+});

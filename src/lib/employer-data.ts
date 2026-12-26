@@ -274,7 +274,15 @@ export function toPaymentItem(row: PaymentItemRow): PaymentItem {
   };
 }
 
-export async function loadEmployers(profile: Profile, useSupabase: boolean, scope: OwnerScope = "user") {
+export function paymentsForReceivables(ledger:{payments:Payment[];paymentItems:PaymentItem[]},receivables:Receivable[]) {
+  const ids=new Set(receivables.map(item=>item.id));
+  const paymentItems=ledger.paymentItems.filter(item=>ids.has(item.receivableId));
+  const amounts=new Map<string,number>();
+  for(const item of paymentItems)amounts.set(item.paymentId,roundMoney((amounts.get(item.paymentId)??0)+item.appliedAmount));
+  return {paymentItems,payments:ledger.payments.filter(item=>amounts.has(item.id)).map(item=>({...item,amount:amounts.get(item.id)!}))};
+}
+
+export async function loadEmployers(profile: Profile, useSupabase: boolean, scope: OwnerScope = useSupabase ? "group" : "user") {
   if (!useSupabase) {
     if (scope === "group") {
       const prefix = getEmployersStorageKey(profile.groupId);
@@ -310,7 +318,7 @@ export async function loadEmployers(profile: Profile, useSupabase: boolean, scop
   return ((data ?? []) as EmployerRow[]).map(toEmployer);
 }
 
-export async function persistEmployer(profile: Profile, useSupabase: boolean, employer: Employer, scope: OwnerScope = "user") {
+export async function persistEmployer(profile: Profile, useSupabase: boolean, employer: Employer, scope: OwnerScope = useSupabase ? "group" : "user") {
   if (!useSupabase) {
     const employers = await loadEmployers(profile, false, scope);
     const next = employers.some((item) => item.id === employer.id)
@@ -334,7 +342,7 @@ export async function persistEmployer(profile: Profile, useSupabase: boolean, em
   }
 }
 
-export async function deleteEmployer(profile: Profile, useSupabase: boolean, employerId: string, scope: OwnerScope = "user") {
+export async function deleteEmployer(profile: Profile, useSupabase: boolean, employerId: string, scope: OwnerScope = useSupabase ? "group" : "user") {
   if (!useSupabase) {
     const employers = await loadEmployers(profile, false, scope);
     window.localStorage.setItem(getEmployersStorageKey(profile.groupId, scope === "user" ? profile.id : undefined), JSON.stringify(employers.filter((item) => item.id !== employerId)));
@@ -511,7 +519,7 @@ export async function loadPayments(profile: Profile, useSupabase: boolean, scope
   };
 }
 
-export async function migrateLegacyReceivables(profile: Profile, useSupabase: boolean, employers: Employer[], receivables: Receivable[], scope: OwnerScope = "user") {
+export async function migrateLegacyReceivables(profile: Profile, useSupabase: boolean, employers: Employer[], receivables: Receivable[], scope: OwnerScope = useSupabase ? "group" : "user") {
   const migration = migrateEmployersFromNames(receivables, employers, profile.groupId);
   const changedReceivables = migration.records.filter((item, index) => item.employerId !== receivables[index]?.employerId);
 

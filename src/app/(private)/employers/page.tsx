@@ -14,6 +14,7 @@ import { Notice } from "@/components/ui/notice";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useFinance } from "@/components/providers/finance-provider";
+import { loadOwnLocalWorkEntries } from "@/lib/work-management";
 import {
   createBlankEmployer,
   deleteEmployer,
@@ -21,7 +22,8 @@ import {
   loadPayments,
   loadReceivables,
   migrateLegacyReceivables,
-  persistEmployer
+  persistEmployer,
+  paymentsForReceivables
 } from "@/lib/employer-data";
 import {
   getReceivableBalance,
@@ -236,8 +238,7 @@ export default function EmployersPage() {
 
   async function loadWorkEntries() {
     if (!useSupabase) {
-      const stored = window.localStorage.getItem(getWorkStorageKey(profile.appUserId));
-      return stored ? (JSON.parse(stored) as WorkEntry[]) : [];
+      return loadOwnLocalWorkEntries(profile);
     }
 
     const client = getSupabaseBrowserClient();
@@ -266,15 +267,16 @@ export default function EmployersPage() {
       loadEmployers(profile, useSupabase),
       loadReceivables(profile, useSupabase, "user"),
       loadWorkEntries(),
-      loadPayments(profile, useSupabase, "user")
+      loadPayments(profile, useSupabase, "group")
     ]);
     const migration = await migrateLegacyReceivables(profile, useSupabase, loadedEmployers, loadedReceivables);
 
     setEmployers(migration.employers);
     setReceivables(migration.receivables);
     setWorkEntries(loadedWorkEntries);
-    setPayments(paymentData.payments);
-    setPaymentItems(paymentData.paymentItems);
+    const ownPayments=paymentsForReceivables(paymentData,migration.receivables);
+    setPayments(ownPayments.payments);
+    setPaymentItems(ownPayments.paymentItems);
   }
 
   useEffect(() => {
