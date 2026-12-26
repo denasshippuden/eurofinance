@@ -304,6 +304,8 @@ function getActorFromProfile(profile: Profile, fallback: AuthUser): AuthUser {
 }
 
 function assertWalletAccess(actor: AuthUser, walletUserId: string) {
+  // Provisioned accounts are not limited to the old demonstration directory.
+  if (walletUserId === actor.id) return;
   const allowed = getVisibleWalletUsers({ appUserId: actor.id, role: actor.role }, getUsersByGroup(actor.groupId));
 
   if (!allowed.some((user) => user.id === walletUserId)) {
@@ -509,7 +511,7 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
       return {
         profile,
         groups: financeGroups,
-        walletUsers: [...getUsersByGroup(sessionActor.groupId).filter(person=>person.id!==sessionActor.id),sessionActor],
+        walletUsers: getVisibleWalletUsers({appUserId:sessionActor.id,role:sessionActor.role}, [...getUsersByGroup(sessionActor.groupId).filter(person=>person.id!==sessionActor.id),sessionActor]),
         transactions,
         categories: await ensureCategories(client, authUserId, sessionActor, (categories ?? []) as CategoryRow[]),
         auditEntries: ((audits ?? []) as AuditRow[]).map(toAuditEntry),

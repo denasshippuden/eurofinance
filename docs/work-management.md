@@ -2,6 +2,8 @@
 
 Atualização: a integração com a dashboard agora usa pedidos de confirmação descritos em `docs/transaction-confirmations.md`. Instalar `finance_confirmations.sql` depois deste módulo para que cada pagamento de horas gere uma entrada pendente para o trabalhador, vinculada por ID, sem duplicação e sem aprovação automática.
 
+A administração atual está descrita em [platform-administration.md](platform-administration.md). Instalar `activate_administration.sql` para ativar os três cargos e os logs em uma transação. As regras abaixo referem-se ao módulo de horas original; o ADM agora administra usuários de todos os grupos pela tela Usuários.
+
 ## Regras de acesso
 
 - `master`: define cargos e vínculos dentro do próprio grupo e acompanha as horas da equipe.

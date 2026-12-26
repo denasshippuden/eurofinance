@@ -8,10 +8,11 @@ import {
   BriefcaseBusiness, Calculator, CalendarClock, ChevronDown, Clock3,
   Gift, HandCoins, Home, LayoutDashboard, LogOut, Menu, Moon,
   RotateCcw, Settings, ShieldCheck, Sparkles, Sun, Target, Wallet, X,
-  type LucideIcon
+  Users, type LucideIcon
 } from "lucide-react";
 import { APP_NAME } from "@/lib/constants";
 import { cn } from "@/lib/format";
+import { roleLabels } from "@/lib/roles";
 import type { UserRole } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/providers/auth-provider";
@@ -34,7 +35,8 @@ interface NavigationSection {
 
 const primaryNavigation: NavigationItem[] = [
   { href: "/dashboard", label: "Visão geral", icon: LayoutDashboard },
-  { href: "/management", label: "Gerência", icon: ShieldCheck, roles: ["master", "manager"] }
+  { href: "/management", label: "Gerência", icon: ShieldCheck, roles: ["master", "manager"] },
+  { href: "/users", label: "Usuários", icon: Users, roles: ["master"] }
 ];
 
 const navigationSections: NavigationSection[] = [
@@ -168,7 +170,7 @@ export function AppSidebar() {
   }
 
   const themeLabel = isLightTheme ? "Usar tema escuro" : "Usar tema claro";
-  const roleLabel = profile.role === "master" ? "Master" : profile.role === "manager" ? "Gerente" : "Membro";
+  const roleLabel = roleLabels[profile.role];
 
   function renderAccount(onNavigate?: () => void) {
     return <>

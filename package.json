@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/finance.test.cjs tests/identity-permissions.test.cjs tests/repository-config.test.cjs tests/work-management.test.cjs tests/security.test.cjs tests/confirmations.test.cjs tests/work-hours-resources.test.cjs"
+    "test": "node scripts/build-administration-sql.cjs --check && node --test tests/finance.test.cjs tests/identity-permissions.test.cjs tests/repository-config.test.cjs tests/work-management.test.cjs tests/security.test.cjs tests/confirmations.test.cjs tests/work-hours-resources.test.cjs tests/platform-administration.database.test.cjs",
+    "db:administration": "node scripts/build-administration-sql.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",
@@ -22,6 +23,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@types/node": "^22.10.2",
     "@types/react": "^19.0.2",
     "@types/react-dom": "^19.0.2",

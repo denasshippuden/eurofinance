@@ -48,8 +48,9 @@ function auditRow(profile: Profile, workerId: string, action: string, extra: Par
   return { id: createWorkEntryId(), groupId: profile.groupId, workerId, actorId: profile.id, action, createdAt: new Date().toISOString(), ...extra };
 }
 export function canManageWorker(profile: Pick<Profile,"id"|"groupId"|"role">, person: WorkPerson, assignments: WorkAssignment[], permission: "view"|"adjust"|"pay") {
-  if (profile.groupId !== person.groupId || profile.id === person.id) return false;
+  if (profile.id === person.id) return false;
   if (profile.role === "master") return true;
+  if (profile.groupId !== person.groupId) return false;
   return profile.role === "manager" && assignments.some((a) => a.managerId === profile.id && a.workerId === person.id && a.groupId === profile.groupId && (permission === "view" || permission === "adjust" && a.canAdjust || permission === "pay" && a.canPay));
 }
 export function getWorkEntryAmount(entry: WorkEntry) {
@@ -139,21 +140,27 @@ export async function loadWorkWorkspace(profile: Profile, month: string): Promis
   const end = new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10);
   const entries: ManagedWorkEntry[] = [];
   for (let offset=0;;offset+=500) {
-    const result = await client.from("time_entries").select("*").eq("group_id",profile.groupId).gte("work_date",`${month}-01`).lte("work_date",end).order("id").range(offset,offset+499);
+    let query = client.from("time_entries").select("*");
+    if (profile.role !== "master") query = query.eq("group_id",profile.groupId);
+    const result = await query.gte("work_date",`${month}-01`).lte("work_date",end).order("id").range(offset,offset+499);
     if (result.error) throw new Error("Não foi possível carregar as horas da equipe.");
     entries.push(...(result.data ?? []).map(workEntryFromRow));
     if ((result.data?.length ?? 0) < 500) break;
   }
   const assignments: WorkAssignment[] = [];
   for(let offset=0;;offset+=500) {
-    const result = await client.from("work_manager_assignments").select("*").eq("group_id",profile.groupId).order("manager_id").order("worker_id").range(offset,offset+499);
+    let query = client.from("work_manager_assignments").select("*");
+    if (profile.role !== "master") query = query.eq("group_id",profile.groupId);
+    const result = await query.order("manager_id").order("worker_id").range(offset,offset+499);
     if(result.error) throw new Error("Não foi possível carregar os vínculos.");
     assignments.push(...(result.data ?? []).map((a) => ({managerId:a.manager_id,workerId:a.worker_id,groupId:a.group_id,canAdjust:a.can_adjust,canPay:a.can_pay})));
     if((result.data?.length ?? 0)<500) break;
   }
+  let auditQuery = client.from("work_hour_audit").select("*");
+  if (profile.role !== "master") auditQuery = auditQuery.eq("group_id",profile.groupId);
   const [paymentResults, audit] = await Promise.all([
-    Promise.all(Array.from({length:Math.ceil(entries.length/200)},(_,index) => client.from("work_hour_payments").select("*").eq("group_id",profile.groupId).in("work_entry_id",entries.slice(index*200,(index+1)*200).map((entry) => entry.id)).limit(200))),
-    client.from("work_hour_audit").select("*").eq("group_id",profile.groupId).order("created_at",{ascending:false}).limit(50)
+    Promise.all(Array.from({length:Math.ceil(entries.length/200)},(_,index) => client.from("work_hour_payments").select("*").in("work_entry_id",entries.slice(index*200,(index+1)*200).map((entry) => entry.id)).limit(200))),
+    auditQuery.order("created_at",{ascending:false}).limit(50)
   ]);
   if (paymentResults.some((result) => result.error) || audit.error) throw new Error("Não foi possível carregar pagamentos e histórico.");
   return { people: people as WorkPerson[], entries,
@@ -163,7 +170,7 @@ export async function loadWorkWorkspace(profile: Profile, month: string): Promis
 }
 
 export async function assignWorkManager(profile: Profile, assignment: WorkAssignment, remove=false) {
-  if (profile.role !== "master" || assignment.groupId !== profile.groupId || assignment.managerId === assignment.workerId) throw new Error("Vínculo não autorizado.");
+  if (profile.role !== "master" || (!cloudMode() && assignment.groupId !== profile.groupId) || assignment.managerId === assignment.workerId) throw new Error("Vínculo não autorizado.");
   if (cloudMode()) {
     const { error } = await clientRequired().rpc("assign_work_manager",{p_manager:assignment.managerId,p_worker:assignment.workerId,p_can_adjust:assignment.canAdjust,p_can_pay:assignment.canPay,p_remove:remove});
     if (error) throw new Error(error.message);
@@ -177,12 +184,6 @@ export async function assignWorkManager(profile: Profile, assignment: WorkAssign
   if (!remove) ledger.assignments.push(assignment);
   ledger.audit.push(auditRow(profile,worker.id,remove?"assignment_removed":"assignment_saved",{beforeData:before,afterData:remove?undefined:assignment}));
   commit(profile,ledger);
-}
-export async function setWorkManagerRole(profile: Profile, userId: string, role: "member"|"manager") {
-  if (profile.role !== "master") throw new Error("Somente o master altera cargos.");
-  if (!cloudMode()) throw new Error("Na demonstração, use a conta gerente@financeos.local. Cargos reais são alterados na nuvem.");
-  const { error } = await clientRequired().rpc("set_work_manager_role",{p_user:userId,p_role:role});
-  if (error) throw new Error(error.message);
 }
 export async function adjustManagedWorkEntry(profile: Profile, entry: ManagedWorkEntry, input: WorkAdjustment) {
   validateWorkAdjustment(input);

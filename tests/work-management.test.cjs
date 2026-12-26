@@ -17,6 +17,8 @@ function load(file) {
   cache.set(file,module.exports);return module.exports;
 }
 const work=load('src/lib/work-management.ts');
+const administration=load('src/lib/user-administration.ts');
+const roles=load('src/lib/roles.ts');
 const hours=load('src/lib/work-hours.ts');
 const userModule=load('src/lib/users.ts');
 const profile=(id) => {const person=userModule.findAppUserById(id);return {...person,id:person.id,appUserId:person.id,defaultCurrency:'EUR',theme:'dark'};};
@@ -167,5 +169,41 @@ test('missing team management setup is distinguished from access failures and ca
     await assert.rejects(work.loadWorkWorkspace(manager,'2026-01'),error=>error instanceof work.WorkManagementSetupError);
     client={rpc:async()=>({data:null,error:{code:'42501'}})};
     await assert.rejects(work.loadWorkWorkspace(manager,'2026-01'),error=>!(error instanceof work.WorkManagementSetupError));
+  }finally{process.env.NEXT_PUBLIC_DATA_SOURCE='local';}
+});
+
+test('three display roles preserve stored identities and administration rejects non-ADM before a request',async()=>{
+  setup(); process.env.NEXT_PUBLIC_DATA_SOURCE='supabase'; let requests=0;
+  client={rpc:async()=>{requests++;return {data:[],error:null};}};
+  try {
+    assert.deepEqual(roles.roleLabels,{member:'User',master:'ADM',manager:'Gestor'});
+    await assert.rejects(administration.loadUserAdministration(manager),/exclusivo/);
+    await assert.rejects(administration.changeUserRole(worker,worker.id,'master','A valid reason'),/exclusivo/);
+    assert.equal(requests,0);
+    await assert.rejects(administration.changeUserRole(master,master.id,'member','A valid reason'),/outra conta/);
+    await assert.rejects(administration.changeUserRole(master,worker.id,'owner','A valid reason'),/cargo válido/);
+    await assert.rejects(administration.changeUserRole(master,worker.id,'manager','x'),/motivo/);
+    assert.equal(requests,0);
+  }finally{process.env.NEXT_PUBLIC_DATA_SOURCE='local';}
+});
+
+test('user role mutation sends a reason and target UUID but never a caller-provided actor',async()=>{
+  setup(); process.env.NEXT_PUBLIC_DATA_SOURCE='supabase'; const calls=[];
+  client={rpc:async(name,args)=>{calls.push({name,args});return {data:null,error:null};}};
+  try {
+    await administration.changeUserRole(master,worker.id,'manager','  Team responsibility  ');
+    assert.deepEqual(calls,[{name:'admin_set_user_role',args:{p_user:worker.id,p_role:'manager',p_reason:'Team responsibility'}}]);
+    assert.equal(work.canManageWorker(master,{...person(worker),groupId:'group-b'},[],'view'),true);
+    assert.equal(work.canManageWorker(manager,{...person(worker),groupId:'group-b'},[assignment],'view'),false);
+  }finally{process.env.NEXT_PUBLIC_DATA_SOURCE='local';}
+});
+
+test('administration setup errors do not hide permission denial as a setup warning',async()=>{
+  setup(); process.env.NEXT_PUBLIC_DATA_SOURCE='supabase';
+  try {
+    client={rpc:async()=>({data:null,error:{code:'PGRST202'}})};
+    await assert.rejects(administration.loadUserAdministration(master),error=>error instanceof administration.UserAdministrationSetupError);
+    client={rpc:async()=>({data:null,error:{code:'42501'}})};
+    await assert.rejects(administration.loadUserAdministration(master),error=>!(error instanceof administration.UserAdministrationSetupError));
   }finally{process.env.NEXT_PUBLIC_DATA_SOURCE='local';}
 });
