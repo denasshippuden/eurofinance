@@ -261,7 +261,7 @@ async function getAuthUserId(client: SupabaseClient) {
   return data.user.id;
 }
 
-async function ensureProfile(client: SupabaseClient, authUserId: string, actor: AuthUser) {
+async function loadProfile(client: SupabaseClient, authUserId: string, actor: AuthUser) {
   const { data, error } = await client
     .from("profiles")
     .select("id,app_user_id,email,name,group_id,group_name,role,default_currency,theme,created_at")
@@ -272,31 +272,11 @@ async function ensureProfile(client: SupabaseClient, authUserId: string, actor: 
     throw error;
   }
 
-  if (data) {
-    return toProfile(data as ProfileRow, actor);
+  if (!data) {
+    throw new Error("Sua conta ainda não foi provisionada no EuroAP.");
   }
 
-  const { data: inserted, error: insertError } = await client
-    .from("profiles")
-    .insert({
-      id: authUserId,
-      app_user_id: actor.id,
-      email: actor.email,
-      name: actor.name,
-      group_id: actor.groupId,
-      group_name: actor.groupName,
-      role: actor.role,
-      default_currency: "EUR",
-      theme: "dark"
-    })
-    .select("id,app_user_id,email,name,group_id,group_name,role,default_currency,theme,created_at")
-    .single();
-
-  if (insertError) {
-    throw insertError;
-  }
-
-  return toProfile(inserted as ProfileRow, actor);
+  return toProfile(data as ProfileRow, actor);
 }
 
 function getActorFromProfile(profile: Profile, fallback: AuthUser): AuthUser {
@@ -320,7 +300,7 @@ function assertWalletAccess(actor: AuthUser, walletUserId: string) {
 
 async function getSessionContext(client: SupabaseClient, actor: AuthUser) {
   const authUserId = await getAuthUserId(client);
-  const profile = await ensureProfile(client, authUserId, actor);
+  const profile = await loadProfile(client, authUserId, actor);
 
   return {
     authUserId,
@@ -746,20 +726,15 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
     },
 
     async updateProfile(input: Pick<Profile, "name" | "defaultCurrency" | "theme">) {
-      const { authUserId, actor: sessionActor } = await getSessionContext(client, actor);
+      const authUserId = await getAuthUserId(client);
       const { data, error } = await client
         .from("profiles")
-        .upsert({
-          id: authUserId,
-          app_user_id: sessionActor.id,
-          email: sessionActor.email,
+        .update({
           name: input.name,
-          group_id: sessionActor.groupId,
-          group_name: sessionActor.groupName,
-          role: sessionActor.role,
           default_currency: input.defaultCurrency,
           theme: input.theme
         })
+        .eq("id", authUserId)
         .select("id,app_user_id,email,name,group_id,group_name,role,default_currency,theme,created_at")
         .single();
 

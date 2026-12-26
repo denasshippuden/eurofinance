@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { AUTH_COOKIE, AUTH_STORAGE_KEY, AUTH_USER_COOKIE, type AuthUser, getAuthProvider } from "@/lib/auth";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { resolveAppUser } from "@/lib/users";
-import type { UserRole } from "@/lib/types";
+import { loadSupabaseAuthUser, missingProfileMessage } from "@/lib/supabase/profile";
 
 interface LoginResult {
   ok: boolean;
@@ -38,39 +38,12 @@ function getDisplayName(email: string) {
   return email.split("@")[0]?.replace(/[._-]/g, " ") || "Usuário";
 }
 
-function getStringMetadata(metadata: Record<string, unknown> | null | undefined, key: string) {
-  const value = metadata?.[key];
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function getRoleMetadata(metadata: Record<string, unknown> | null | undefined) {
-  const role = getStringMetadata(metadata, "role");
-  return role === "master" || role === "member" ? (role as UserRole) : undefined;
-}
-
-function toAuthUser(email: string, fallbackName?: string, metadata?: Record<string, unknown> | null): AuthUser {
-  return resolveAppUser(email, fallbackName, {
-    id: getStringMetadata(metadata, "app_user_id"),
-    groupId: getStringMetadata(metadata, "group_id"),
-    groupName: getStringMetadata(metadata, "group_name"),
-    role: getRoleMetadata(metadata)
-  });
-}
-
 function normalizeStoredUser(user: Partial<AuthUser> | null): AuthUser | null {
   if (!user?.email) {
     return null;
   }
 
-  return toAuthUser(user.email, user.name);
-}
-
-function hasSessionCookie() {
-  return document.cookie.split("; ").some((cookie) => cookie.startsWith(`${AUTH_COOKIE}=`));
-}
-
-function getFallbackLocalUser(): AuthUser {
-  return toAuthUser("admin@financeos.local", "Usuário master");
+  return resolveAppUser(user.email, user.name);
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -87,35 +60,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const supabase = getSupabaseBrowserClient();
 
           if (!supabase) {
+            if (mounted) setLoading(false);
             return;
           }
 
-          const { data } = await supabase.auth.getUser();
-
-          if (mounted && data.user?.email) {
-            setUser(
-              toAuthUser(
-                data.user.email,
-                data.user.user_metadata?.name ?? getDisplayName(data.user.email),
-                data.user.user_metadata
-              )
-            );
-            setSessionCookie({ email: data.user.email });
-          }
-
+          let revision = 0;
           const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-            if (session?.user.email) {
-              const sessionUser = toAuthUser(
-                session.user.email,
-                session.user.user_metadata?.name ?? getDisplayName(session.user.email),
-                session.user.user_metadata
-              );
+            const current = ++revision;
+            // Leave the auth callback before making another Supabase request.
+            setTimeout(async () => {
+              if (!mounted || current !== revision) return;
+              const sessionUser = session
+                ? await loadSupabaseAuthUser(supabase, session.user).catch(() => null)
+                : null;
+              if (!mounted || current !== revision) return;
+
               setUser(sessionUser);
-              setSessionCookie(sessionUser);
-            } else {
-              setUser(null);
-              clearSessionCookie();
-            }
+              if (sessionUser) setSessionCookie(sessionUser);
+              else clearSessionCookie();
+              setLoading(false);
+            }, 0);
           });
 
           return () => listener.subscription.unsubscribe();
@@ -138,25 +102,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        if (hasSessionCookie()) {
-          const fallbackUser = getFallbackLocalUser();
-          setUser(fallbackUser);
-          try {
-            window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(fallbackUser));
-          } catch {
-            setSessionCookie(fallbackUser);
-          }
-          setSessionCookie(fallbackUser);
-        }
+        clearSessionCookie();
       } catch {
-        if (authProvider === "local" && hasSessionCookie()) {
-          setUser(getFallbackLocalUser());
-        } else {
+        if (mounted) {
           clearSessionCookie();
           setUser(null);
+          setLoading(false);
         }
       } finally {
-        if (mounted) {
+        if (mounted && authProvider === "local") {
           setLoading(false);
         }
       }
@@ -196,17 +150,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return { ok: false, message: error?.message ?? "Não foi possível entrar." };
           }
 
-          const signedUser = toAuthUser(
-            data.user.email,
-            data.user.user_metadata?.name ?? getDisplayName(data.user.email),
-            data.user.user_metadata
-          );
+          let signedUser: AuthUser | null;
+          try {
+            signedUser = await loadSupabaseAuthUser(supabase, data.user);
+          } catch {
+            await supabase.auth.signOut({ scope: "local" });
+            return { ok: false, message: "Não foi possível consultar seu perfil. Tente novamente." };
+          }
+          if (!signedUser) {
+            await supabase.auth.signOut({ scope: "local" });
+            return { ok: false, message: missingProfileMessage };
+          }
           setUser(signedUser);
           setSessionCookie(signedUser);
           return { ok: true };
         }
 
-        const localUser = toAuthUser(email, getDisplayName(email));
+        const localUser = resolveAppUser(email, getDisplayName(email));
         window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(localUser));
         setUser(localUser);
         setSessionCookie(localUser);

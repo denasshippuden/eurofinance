@@ -7,12 +7,12 @@ import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register"
 export const metadata: Metadata = {
   title: APP_NAME,
   description: "CRM financeiro privado para organização pessoal e profissional.",
-  applicationName: "FinanceOS",
+  applicationName: APP_NAME,
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "FinanceOS"
+    title: APP_NAME
   },
   icons: {
     icon: [

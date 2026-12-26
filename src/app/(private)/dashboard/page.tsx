@@ -114,7 +114,7 @@ export default function DashboardPage() {
             <Badge>Moeda principal: {currency}</Badge>
             <Badge>Visão: {scopeLabel}</Badge>
           </div>
-          <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Dashboard financeiro</h1>
+          <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Visão geral</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             Visão consolidada da sua carteira individual, com autoria das alterações.
           </p>

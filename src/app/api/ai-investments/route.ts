@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 import { AUTH_COOKIE, AUTH_USER_COOKIE, type AuthUser } from "@/lib/auth";
 import { aiFinancialAnalysisSchema, aiFinancialSummarySchema } from "@/lib/ai-financial-analysis";
 import { resolveAppUser } from "@/lib/users";
+import { loadSupabaseAuthUser } from "@/lib/supabase/profile";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ const supabaseUrlEnvKey = ["NEXT", "PUBLIC", "SUPABASE", "URL"].join("_");
 const supabaseAnonKeyEnvKey = ["NEXT", "PUBLIC", "SUPABASE", "ANON", "KEY"].join("_");
 
 const systemPrompt = `
-Voce e um assistente financeiro educacional para o EuroFinance.
+Voce e um assistente financeiro educacional para o EuroAP.
 Responda sempre em portugues do Brasil.
 Use somente os totais agregados recebidos. Nao solicite nem infira nomes, bancos, documentos, contas, cartoes ou historico de transacoes.
 Produza conteudo educacional estruturado, sem prometer retorno, sem executar investimentos e sem recomendar acao, fundo, criptomoeda, corretora ou produto especifico.
@@ -31,16 +32,6 @@ Inclua obrigatoriamente um disclaimer financeiro claro no campo disclaimer.
 
 function jsonError(status: number, message: string) {
   return NextResponse.json({ error: message }, { status });
-}
-
-function getStringMetadata(metadata: Record<string, unknown> | null | undefined, key: string) {
-  const value = metadata?.[key];
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function getRoleMetadata(metadata: Record<string, unknown> | null | undefined) {
-  const role = getStringMetadata(metadata, "role");
-  return role === "master" || role === "member" ? role : undefined;
 }
 
 function decodeCookieValue(value: string | undefined) {
@@ -77,6 +68,7 @@ async function getSupabaseAuthUser(request: NextRequest) {
   }
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
     auth: {
       autoRefreshToken: false,
       persistSession: false
@@ -88,25 +80,12 @@ async function getSupabaseAuthUser(request: NextRequest) {
     return null;
   }
 
-  const metadata = data.user.user_metadata as Record<string, unknown> | null | undefined;
-
-  return resolveAppUser(data.user.email, getStringMetadata(metadata, "name"), {
-    id: getStringMetadata(metadata, "app_user_id"),
-    groupId: getStringMetadata(metadata, "group_id"),
-    groupName: getStringMetadata(metadata, "group_name"),
-    role: getRoleMetadata(metadata)
-  });
+  return loadSupabaseAuthUser(supabase, data.user).catch(() => null);
 }
 
 async function getAuthenticatedUser(request: NextRequest): Promise<AuthUser | null> {
   if (process.env[authProviderEnvKey] === "supabase") {
-    const supabaseUser = await getSupabaseAuthUser(request);
-
-    if (supabaseUser || process.env.NODE_ENV === "production") {
-      return supabaseUser;
-    }
-
-    return getLocalAuthUser(request);
+    return getSupabaseAuthUser(request);
   }
 
   return getLocalAuthUser(request);
@@ -151,7 +130,7 @@ export async function POST(request: NextRequest) {
       model,
       instructions: systemPrompt,
       input: JSON.stringify({
-        contexto: "Resumo financeiro agregado ja calculado pelo EuroFinance.",
+        contexto: "Resumo financeiro agregado ja calculado pelo EuroAP.",
         dados: body.data
       }),
       text: {

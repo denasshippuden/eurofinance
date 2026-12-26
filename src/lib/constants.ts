@@ -1,6 +1,6 @@
 import type { Currency, WorkPeriod } from "@/lib/types";
 
-export const APP_NAME = "FinanceOS Private";
+export const APP_NAME = "EuroAP";
 
 export const currencyOptions: Array<{ label: string; value: Currency }> = [
   { label: "EUR", value: "EUR" },

@@ -2,6 +2,8 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/providers/auth-provider";
+import { APP_NAME } from "@/lib/constants";
+import { Button } from "@/components/ui/button";
 import { createFinanceRepository } from "@/lib/data";
 import type { FinanceRepository } from "@/lib/data/finance-repository";
 import type {
@@ -56,20 +58,29 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const repository = useRef<FinanceRepository | null>(null);
   const [snapshot, setSnapshot] = useState<FinanceSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let mounted = true;
     setLoading(true);
+    setLoadError(false);
     setSnapshot(null);
-    repository.current = createFinanceRepository(user);
 
-    repository.current
-      .load()
+    Promise.resolve()
+      .then(() => {
+        const nextRepository = createFinanceRepository(user);
+        if (mounted) repository.current = nextRepository;
+        return nextRepository.load();
+      })
       .then((data) => {
         if (mounted) {
           setSnapshot({ ...data, recurringExpenses: data.recurringExpenses ?? [] });
           applyTheme(data.profile.theme);
         }
+      })
+      .catch(() => {
+        if (mounted) setLoadError(true);
       })
       .finally(() => {
         if (mounted) {
@@ -80,7 +91,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
     };
-  }, [user]);
+  }, [user, attempt]);
 
   const value = useMemo<FinanceContextValue | undefined>(() => {
     if (!snapshot) {
@@ -207,7 +218,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   if (!value) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted">
-        Carregando FinanceOS Private...
+        {loadError ? (
+          <div className="max-w-md space-y-4 px-6 text-center" role="alert">
+            <h1 className="text-lg font-semibold text-foreground">Não foi possível carregar seus dados</h1>
+            <p>Verifique sua conexão e tente novamente. Se o problema continuar, contate o responsável pelo sistema.</p>
+            <Button onClick={() => setAttempt((current) => current + 1)}>Tentar novamente</Button>
+            <a href="/login" className="block underline">Voltar ao acesso</a>
+          </div>
+        ) : <p role="status">Carregando {APP_NAME}...</p>}
       </div>
     );
   }

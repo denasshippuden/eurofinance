@@ -39,7 +39,7 @@ export default function SettingsPage() {
     setMessage(null);
 
     try {
-      await updateProfile({ name: name.trim() || "FinanceOS Private", defaultCurrency, theme });
+      await updateProfile({ name: name.trim() || "EuroAP", defaultCurrency, theme });
       setMessage({ tone: "success", text: "Configurações salvas." });
     } catch (error) {
       setMessage({ tone: "error", text: error instanceof Error ? error.message : "Não foi possível salvar." });
@@ -68,7 +68,7 @@ export default function SettingsPage() {
         </div>
         <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Configurações</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-          Ajuste o nome exibido, moeda principal e tema visual do FinanceOS Private.
+          Ajuste o nome exibido, moeda principal e tema visual do EuroAP.
         </p>
       </header>
 
@@ -80,7 +80,7 @@ export default function SettingsPage() {
           <CardContent>
             <form className="space-y-4" onSubmit={handleSubmit}>
               <Field label="Nome do usuário ou empresa">
-                <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="FinanceOS Private" />
+                <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="EuroAP" />
               </Field>
 
               <Field label="Moeda principal padrão">

@@ -36,15 +36,18 @@ export default function LoginPage() {
     setSubmitting(true);
     setMessage(null);
 
-    const result = await login(email, password);
-
-    if (!result.ok) {
-      setMessage(result.message ?? "Não foi possível entrar.");
+    try {
+      const result = await login(email.trim(), password);
+      if (!result.ok) {
+        setMessage(result.message ?? "Não foi possível entrar.");
+        return;
+      }
+      router.replace("/dashboard");
+    } catch {
+      setMessage("Não foi possível conectar. Verifique sua conexão e tente novamente.");
+    } finally {
       setSubmitting(false);
-      return;
     }
-
-    router.replace("/dashboard");
   }
 
   return (

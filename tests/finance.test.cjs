@@ -168,3 +168,46 @@ test('marking a refund received cannot silently replace its expected value', asy
   await assert.rejects(refunds.saveRefund(profile, false, { ...previous, status: 'resolved', amount: 10 }, previous), /corresponder/);
   await assert.rejects(refunds.saveRefund(profile, false, { ...previous, status: 'resolved', currency: 'BRL' }, previous), /corresponder/);
 });
+
+const { loadSupabaseAuthUser } = load('src/lib/supabase/profile.ts');
+
+function profileLookup(result) {
+  return {
+    from(table) {
+      assert.equal(table, 'profiles');
+      return { select: () => ({
+        eq(column, id) {
+          assert.equal(column, 'id');
+          assert.equal(id, 'auth-a');
+          return { maybeSingle: async () => result };
+        }
+      }) };
+    }
+  };
+}
+
+test('Supabase identity uses the persisted profile, even with elevated user metadata', async () => {
+  const lookup = profileLookup({ data: {
+    app_user_id: 'user-a', name: 'Pessoa A', group_id: 'group-a', group_name: 'Grupo A', role: 'member'
+  } });
+  const sessionUser = {
+    id: 'auth-a', email: 'person@example.test',
+    user_metadata: { app_user_id: 'other', group_id: 'group-b', role: 'master' }
+  };
+  assert.deepEqual(await loadSupabaseAuthUser(lookup, sessionUser), {
+    id: 'user-a', email: 'person@example.test', name: 'Pessoa A',
+    groupId: 'group-a', groupName: 'Grupo A', role: 'member'
+  });
+});
+
+test('Supabase identity requires a provisioned profile and propagates lookup failures', async () => {
+  const sessionUser = { id: 'auth-a', email: 'person@example.test' };
+  assert.equal(await loadSupabaseAuthUser(profileLookup({ data: null }), sessionUser), null);
+  assert.equal(await loadSupabaseAuthUser(profileLookup({
+    data: { app_user_id: 'user-a', group_id: 'group-a', role: 'unexpected' }
+  }), sessionUser), null);
+  await assert.rejects(
+    loadSupabaseAuthUser(profileLookup({ error: new Error('lookup failed') }), sessionUser),
+    /lookup failed/
+  );
+});

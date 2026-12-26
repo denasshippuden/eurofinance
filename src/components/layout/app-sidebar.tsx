@@ -19,6 +19,7 @@ import {
   Moon,
   RotateCcw,
   Settings,
+  ShieldCheck,
   Sparkles,
   Sun,
   Target
@@ -30,7 +31,8 @@ import { useAuth } from "@/components/providers/auth-provider";
 import { useFinance } from "@/components/providers/finance-provider";
 
 const navigation = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/dashboard", label: "Visão geral", icon: LayoutDashboard },
+  { href: "/management", label: "Gerência", icon: ShieldCheck, adminOnly: true },
   { href: "/expenses", label: "Gastos", icon: ArrowDownCircle },
   { href: "/fixed-expenses", label: "Contas fixas", icon: CalendarClock },
   { href: "/income", label: "Entradas", icon: ArrowUpCircle },
@@ -86,11 +88,11 @@ export function AppSidebar() {
 
   return (
     <>
-      <aside className="fixed inset-y-0 left-0 hidden w-72 border-r border-border bg-panel/85 backdrop-blur-xl lg:flex lg:flex-col">
+      <aside className="fixed inset-y-0 left-0 hidden w-72 overflow-y-auto border-r border-border bg-panel/85 backdrop-blur-xl lg:flex lg:flex-col">
         <div className="border-b border-border px-6 py-6">
           <Link href="/dashboard" className="block">
             <p className="text-sm font-semibold text-foreground">{APP_NAME}</p>
-            <p className="mt-1 text-xs text-muted">CRM financeiro privado</p>
+            <p className="mt-1 text-xs text-muted">Finanças e gestão do trabalho</p>
           </Link>
         </div>
 
