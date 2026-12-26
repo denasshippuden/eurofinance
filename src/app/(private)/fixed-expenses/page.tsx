@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { CalendarClock, Pause, Play, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { SidePanel } from "@/components/ui/side-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -91,10 +92,11 @@ export default function FixedExpensesPage() {
   const visibleWalletUsers = getVisibleWalletUsers(profile, walletUsers);
   function getInitialWalletUserId() {
     const stored = typeof window === "undefined" ? null : window.localStorage.getItem(getSelectedWalletStorageKey(profile.id));
-    return visibleWalletUsers.some((user) => user.id === stored) ? stored! : visibleWalletUsers[0]?.id ?? profile.appUserId;
+    return visibleWalletUsers.some((user) => user.id === stored) ? stored! : profile.appUserId;
   }
   const [items, setItems] = useState(recurringExpenses);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
+  const [formOpen,setFormOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringExpense | null>(null);
   const [form, setForm] = useState<FormState>(() => createInitialState(profile.defaultCurrency, getInitialWalletUserId()));
   const [message, setMessage] = useState<{ tone: "success" | "error"; text: string } | null>(null);
@@ -130,18 +132,21 @@ export default function FixedExpensesPage() {
   }
 
   function startEdit(item: RecurringExpense) {
+    setFormOpen(true);
     setEditing(item);
     setForm(toFormState(item));
     setMessage(null);
   }
 
   function resetForm() {
+    setFormOpen(false);
     setEditing(null);
     setForm(createInitialState(profile.defaultCurrency, getInitialWalletUserId()));
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if(submitting)return;
     setMessage(null);
 
     const amount = parseAmount(form.amount);
@@ -203,6 +208,9 @@ export default function FixedExpensesPage() {
   }
 
   async function setItemStatus(item: RecurringExpense, status: RecurringExpenseStatus) {
+    if(submitting)return;
+    setSubmitting(true);setMessage(null);
+    try {
     const updated = await updateRecurringExpense(item.id, {
       walletUserId: item.walletUserId,
       description: item.description,
@@ -218,6 +226,8 @@ export default function FixedExpensesPage() {
       autoGenerate: item.autoGenerate
     });
     setItems((current) => current.map((currentItem) => (currentItem.id === item.id ? updated : currentItem)));
+    } catch(error) {setMessage({tone:"error",text:error instanceof Error?error.message:"Não foi possível alterar a conta."});} finally {setSubmitting(false);}
+
   }
 
   async function handleDelete(item: RecurringExpense) {
@@ -225,9 +235,14 @@ export default function FixedExpensesPage() {
       return;
     }
 
+    if(submitting)return;
+    setSubmitting(true);
+    try {
     await deleteRecurringExpense(item.id);
     setItems((current) => current.filter((currentItem) => currentItem.id !== item.id));
     setMessage({ tone: "success", text: "Conta fixa excluida." });
+    } catch(error) {setMessage({tone:"error",text:error instanceof Error?error.message:"Não foi possível excluir a conta."});} finally {setSubmitting(false);}
+
   }
 
   async function handleGenerateCurrentMonth() {
@@ -248,37 +263,20 @@ export default function FixedExpensesPage() {
     <div className="space-y-8">
       <header className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div>
-          <Badge>Recorrencias mensais</Badge>
-          <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Contas fixas</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Cadastre despesas recorrentes e gere ocorrencias mensais sem duplicidade.
-          </p>
+          <h1 className="text-2xl font-semibold tracking-normal text-foreground">Contas fixas</h1>
+
         </div>
-        <Button variant="secondary" onClick={handleGenerateCurrentMonth} disabled={submitting}>
+        <div className="flex flex-wrap gap-2"><Button disabled={submitting} onClick={() => {resetForm();setMessage(null);setFormOpen(true);}}><Plus className="h-4 w-4"/>Nova conta fixa</Button><Button variant="secondary" onClick={handleGenerateCurrentMonth} disabled={submitting}>
           <RefreshCw className="h-4 w-4" />
-          Gerar contas deste mes
-        </Button>
+          Gerar mês atual
+        </Button></div>
       </header>
 
       {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
 
-      <section className="grid gap-5 xl:grid-cols-[420px_1fr]">
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between gap-4">
-              <CardTitle>{editing ? "Editar conta fixa" : "Nova conta fixa"}</CardTitle>
-              {editing ? (
-                <Button variant="ghost" size="sm" onClick={resetForm}>
-                  <X className="h-4 w-4" />
-                  Cancelar
-                </Button>
-              ) : null}
-            </div>
-          </CardHeader>
-          <CardContent>
-            <form className="space-y-4" onSubmit={handleSubmit}>
-              <Field label="Descricao">
-                <Input value={form.description} onChange={(event) => updateField("description", event.target.value)} placeholder="Ex: Aluguel" required />
+      {formOpen && <SidePanel title={editing ? "Editar conta fixa" : "Nova conta fixa"} busy={submitting} onClose={resetForm}><form className="flex h-full min-h-0 flex-col" onSubmit={handleSubmit}><fieldset disabled={submitting} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto pb-5 pr-1">
+              <Field label="Descrição">
+                <Input autoFocus value={form.description} onChange={(event) => updateField("description", event.target.value)} placeholder="Ex: Aluguel" required />
               </Field>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Valor">
@@ -294,7 +292,7 @@ export default function FixedExpensesPage() {
                   </Select>
                 </Field>
               </div>
-              <Field label="Carteira responsavel">
+              <Field label="Carteira responsável">
                 <Select value={form.walletUserId} onChange={(event) => updateField("walletUserId", event.target.value)}>
                   {visibleWalletUsers.map((user) => (
                     <option key={user.id} value={user.id}>
@@ -313,7 +311,7 @@ export default function FixedExpensesPage() {
                     ))}
                   </Select>
                 </Field>
-                <Field label="Metodo de pagamento">
+                <Field label="Método de pagamento">
                   <Select value={form.paymentMethod} onChange={(event) => updateField("paymentMethod", event.target.value)}>
                     {paymentMethods.map((method) => (
                       <option key={method} value={method}>
@@ -327,7 +325,7 @@ export default function FixedExpensesPage() {
                 <Field label="Vencimento">
                   <Input type="number" min={1} max={31} value={form.dueDay} onChange={(event) => updateField("dueDay", event.target.value)} required />
                 </Field>
-                <Field label="Inicio">
+                <Field label="Início">
                   <Input type="date" value={form.startDate} onChange={(event) => updateField("startDate", event.target.value)} required />
                 </Field>
                 <Field label="Fim opcional">
@@ -347,20 +345,15 @@ export default function FixedExpensesPage() {
                     checked={form.autoGenerate}
                     onChange={(event) => updateField("autoGenerate", event.target.checked)}
                   />
-                  Geracao automatica mensal
+                  Geração automática mensal
                 </label>
               </div>
-              <Field label="Observacao opcional">
+              <Field label="Observação opcional">
                 <Textarea value={form.notes} onChange={(event) => updateField("notes", event.target.value)} placeholder="Contrato, referencia ou detalhes internos." />
               </Field>
-              <Button type="submit" className="w-full" disabled={submitting}>
-                {editing ? <Save className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                {submitting ? "Salvando..." : editing ? "Salvar conta fixa" : "Criar conta fixa"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
 
+      </fieldset><div className="shrink-0 space-y-3 border-t border-border pt-4">{message?.tone === "error" && <Notice tone="error">{message.text}</Notice>}<div className="flex gap-2"><Button variant="secondary" disabled={submitting} onClick={resetForm}>Cancelar</Button><Button className="flex-1" type="submit" disabled={submitting}>{submitting ? "Salvando..." : "Salvar conta fixa"}</Button></div></div></form></SidePanel>}
+      <section className="min-w-0">
         <div className="space-y-4">
           <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-panel p-4 sm:flex-row sm:items-center">
             <div>
@@ -389,27 +382,27 @@ export default function FixedExpensesPage() {
                         {item.walletUserName} - {item.category} - vence dia {item.dueDay}
                       </p>
                       <p className="mt-1 text-xs text-muted">
-                        Proximo vencimento: {formatDate(nextDueDate(item))} - inicio: {formatDate(item.startDate)}
+                        Próximo vencimento: {formatDate(nextDueDate(item))} - inicio: {formatDate(item.startDate)}
                       </p>
                     </div>
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                       <p className="text-base font-semibold text-foreground">{formatMoney(item.amount, item.currency)}</p>
                       <div className="flex flex-wrap gap-2">
-                        <Button variant="ghost" size="sm" onClick={() => startEdit(item)}>
+                        <Button variant="ghost" size="sm" disabled={submitting} onClick={() => startEdit(item)}>
                           Editar
                         </Button>
                         {item.status === "active" ? (
-                          <Button variant="secondary" size="sm" onClick={() => void setItemStatus(item, "paused")}>
+                          <Button variant="secondary" size="sm" disabled={submitting} onClick={() => void setItemStatus(item, "paused")}>
                             <Pause className="h-4 w-4" />
                             Pausar
                           </Button>
                         ) : (
-                          <Button variant="secondary" size="sm" onClick={() => void setItemStatus(item, "active")}>
+                          <Button variant="secondary" size="sm" disabled={submitting} onClick={() => void setItemStatus(item, "active")}>
                             <Play className="h-4 w-4" />
                             Reativar
                           </Button>
                         )}
-                        <Button variant="danger" size="sm" onClick={() => void handleDelete(item)}>
+                        <Button variant="danger" size="sm" disabled={submitting} onClick={() => void handleDelete(item)}>
                           <Trash2 className="h-4 w-4" />
                           Excluir
                         </Button>

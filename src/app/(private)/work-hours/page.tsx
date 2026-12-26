@@ -1,7 +1,9 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Banknote, CalendarDays, ChevronLeft, ChevronRight, Clock3, Download, Pencil, Save, TimerReset, Trash2, X } from "lucide-react";
+import { SidePanel } from "@/components/ui/side-panel";
+import { WorkEntryHistory } from "@/components/finance/work-entry-history";
+import { Plus, Banknote, CalendarDays, ChevronLeft, ChevronRight, Clock3, Download, Pencil, Save, TimerReset, Trash2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -275,6 +277,7 @@ export default function WorkHoursPage() {
     },
     [allEntries, periodScope, selectedDateFilter, selectedMonthEntries]
   );
+  const editingPaid = Boolean(editingDate && workPayments.some(payment => payment.workEntryId === entriesByDate.get(editingDate)?.id));
   const todayEntry = entriesByDate.get(today);
   const activeEntry = entries.find((entry) => !entry.clockOutTime);
   const periodMinutes = selectedPeriodEntries.reduce((total, entry) => total + getWorkMinutes(entry), 0);
@@ -282,7 +285,7 @@ export default function WorkHoursPage() {
   const hasValidHourlyRate = Number.isFinite(parsedHourlyRate) && parsedHourlyRate > 0;
   const fallbackHourlyRate = hasValidHourlyRate ? parsedHourlyRate : 0;
   const periodValue = selectedPeriodEntries.reduce((total, entry) => total + getEntryAmount(entry, fallbackHourlyRate), 0);
-  const selectedPeriodLabel = selectedDateFilter ? formatBelgiumDate(selectedDateFilter) : periodScope === "all" ? "Geral" : formatBelgiumDate(`${selectedMonth}-01`);
+  const selectedPeriodLabel = selectedDateFilter ? formatBelgiumDate(selectedDateFilter) : periodScope === "all" ? "Histórico completo" : new Intl.DateTimeFormat("pt-BR",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(selectedMonth+"-01T00:00:00Z"));
   const isAfterClosing = currentBelgiumTime >= DAILY_CLOSING_TIME;
   const canStartToday = entriesLoaded && !todayEntry && !isAfterClosing;
 
@@ -573,10 +576,6 @@ export default function WorkHoursPage() {
   function startEdit(date: string) {
     if(!entriesLoaded){setMessage({tone:"error",text:"Aguarde o carregamento das horas ou atualize a página antes de editar."});return;}
     const entry = entriesByDate.get(date);
-    if (entry && workPayments.some((payment) => payment.workEntryId === entry.id)) {
-      setMessage({tone:"success",text:"Esta jornada tem pagamento registrado e está disponível somente para consulta."});
-      return;
-    }
 
     setEditingDate(date);
     setEditClockIn(entry?.clockInTime ?? "09:00");
@@ -607,7 +606,7 @@ export default function WorkHoursPage() {
   async function handleSaveEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!editingDate) {
+    if (!editingDate || submitting) {
       return;
     }
 
@@ -766,6 +765,7 @@ export default function WorkHoursPage() {
       };
 
       await persistReceivable(profile, useSupabase, receivable);
+      closeEdit();
       setMessage({ tone: "success", text: "Valor a receber criado com vinculo ao patrao." });
     } catch (error) {
       setEditError(getWorkHoursErrorMessage(error));
@@ -885,56 +885,22 @@ export default function WorkHoursPage() {
 
   return (
     <div className="mx-auto w-full max-w-7xl space-y-8">
-      <header className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
-        <div>
-          <div className="inline-flex items-center gap-2 rounded-md border border-border bg-panel px-3 py-2 text-xs text-subtle">
-            <Clock3 className="h-4 w-4" />
-            Horário oficial: Bélgica
-          </div>
-          <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Horas trabalhadas</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Calendário de ponto baseado em {BELGIUM_TIME_ZONE}, com encerramento automático diário às 20:00.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" disabled={submitting} onClick={() => window.location.reload()}>Atualizar jornadas</Button>
-          <Badge>Hoje: {formatBelgiumDate(today)}</Badge>
-          <Badge>Agora: {currentBelgiumTime}</Badge>
-          <Select className="w-36" aria-label="Idioma do PDF" value={pdfLanguage} onChange={(event) => setPdfLanguage(event.target.value as PdfLanguage)}>
-            <option value="pt-BR">{pdfLanguageLabels["pt-BR"]}</option>
-            <option value="fr-FR">{pdfLanguageLabels["fr-FR"]}</option>
-          </Select>
-          <Button variant="secondary" onClick={handleExportPdf} disabled={loading || selectedPeriodEntries.length === 0}>
-            <Download className="h-4 w-4" />
-            Exportar PDF
-          </Button>
-        </div>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 className="text-2xl font-semibold">Horas trabalhadas</h1><p className="mt-1 text-xs text-muted">Bélgica · {currentBelgiumTime} · Fechamento às {DAILY_CLOSING_TIME}</p></div>
+        <div className="flex flex-wrap gap-2"><Button disabled={!entriesLoaded || submitting} onClick={() => startEdit(selectedDateFilter || today)}><Plus className="h-4 w-4"/>Adicionar jornada</Button><details className="relative"><summary className="cursor-pointer rounded-md border border-border px-3 py-2 text-sm">Exportar / atualizar</summary><div className="absolute right-0 z-20 mt-2 w-52 space-y-2 rounded-lg border border-border bg-panel p-3 shadow-xl"><Select aria-label="Idioma do PDF" value={pdfLanguage} onChange={event => setPdfLanguage(event.target.value as PdfLanguage)}><option value="pt-BR">Português</option><option value="fr-FR">Français</option></Select><Button className="w-full" variant="secondary" onClick={handleExportPdf} disabled={loading || selectedPeriodEntries.length === 0}><Download className="h-4 w-4"/>Exportar PDF</Button><Button className="w-full" variant="ghost" disabled={submitting} onClick={() => window.location.reload()}>Atualizar jornadas</Button></div></details></div>
       </header>
 
       {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
       {Object.entries(resourceWarnings).map(([key,text])=><Notice key={key} tone="warning">{text}</Notice>)}
       {entriesLoaded&&<p className="text-sm text-muted">{entries.length} {entries.length===1?"jornada carregada":"jornadas carregadas"} · {selectedMonthEntries.length} neste mês. {selectedMonthEntries.length===0&&entries.length>0?<button type="button" className="font-medium underline" onClick={showAllEntries}>Ver resumo geral das horas existentes</button>:null}</p>}
       {workPayments.length > 0 && <Card><CardHeader><CardTitle>Pagamentos das suas jornadas</CardTitle></CardHeader><CardContent className="space-y-3"><p className="text-sm text-muted">Pagamentos feitos por fora e registrados pela gerência. As jornadas pagas ficam disponíveis somente para consulta.</p>{workPayments.filter((payment) => selectedPeriodEntries.some((entry) => entry.id === payment.workEntryId)).map((payment) => <p key={payment.id} className="text-sm">{formatMoney(payment.amount,payment.currency)} · {formatBelgiumDate(payment.paidOn)} · {payment.method} · ref. {payment.reference}</p>)}</CardContent></Card>}
-      {editingDate ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-background/80 p-4 backdrop-blur-sm">
-          <Card className="max-h-[92vh] w-full max-w-md overflow-y-auto">
-            <CardHeader>
-              <div className="flex items-center justify-between gap-3">
-                <CardTitle>Editar jornada</CardTitle>
-                <Button variant="ghost" size="icon" onClick={closeEdit} aria-label="Fechar edição">
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <form className="space-y-4" onSubmit={handleSaveEdit}>
-                <div className="rounded-lg border border-border bg-elevated p-4">
-                  <p className="text-xs uppercase text-muted">Data</p>
-                  <p className="mt-2 text-sm font-medium text-foreground">{formatBelgiumDate(editingDate)}</p>
-                </div>
-                <Field label="Patrao">
+      {editingDate && <SidePanel title={editingPaid ? "Consultar jornada paga" : entriesByDate.has(editingDate) ? "Editar jornada" : "Adicionar jornada"} busy={submitting} onClose={closeEdit}>
+        <form className="flex h-full min-h-0 flex-col" onSubmit={handleSaveEdit}>
+          <fieldset disabled={submitting || editingPaid} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto pb-5 pr-1">
+            <Field label="Data da jornada"><Input type="date" value={editingDate} readOnly={entriesByDate.has(editingDate)} onChange={event => { if(event.target.value)startEdit(event.target.value); }} required /></Field>
+                <Field label="Patrão">
                   <Select value={editEmployerId} onChange={(event) => applyEmployerDefaults(event.target.value)} required>
-                    <option value="">Selecione um patrao</option>
+                    <option value="">Selecione um patrão</option>
                     {employers.map((employer) => (
                       <option key={employer.id} value={employer.id}>
                         {employer.name}
@@ -967,9 +933,11 @@ export default function WorkHoursPage() {
                   </Field>
                 </div>
                 {editPaymentType === "hourly" ? (
-                  <Field label="Valor da hora">
+                  <details><summary className="cursor-pointer text-xs text-muted">Valor padrão da hora</summary>
+              <Field label="Valor da hora">
                     <Input inputMode="decimal" value={editHourlyRate} onChange={(event) => setEditHourlyRate(event.target.value)} />
                   </Field>
+              </details>
                 ) : (
                   <Field label="Valor da diária">
                     <Input inputMode="decimal" value={editDailyRate} onChange={(event) => setEditDailyRate(event.target.value)} placeholder="80,00" />
@@ -978,40 +946,15 @@ export default function WorkHoursPage() {
                 <Field label="Observação opcional">
                   <Textarea value={editNotes} onChange={(event) => setEditNotes(event.target.value)} placeholder="Ajuste manual, contexto ou observação." />
                 </Field>
-                {editError ? <Notice tone="error">{editError}</Notice> : null}
-                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-                  {entriesByDate.has(editingDate) ? (
-                    <Button variant="danger" onClick={handleDeleteEdit} disabled={submitting}>
-                      <Trash2 className="h-4 w-4" />
-                      Excluir registro
-                    </Button>
-                  ) : (
-                    <span />
-                  )}
-                  <div className="flex flex-wrap justify-end gap-2">
-                  <Button variant="ghost" onClick={closeEdit} disabled={submitting}>
-                    Cancelar
-                  </Button>
-                  {entriesByDate.has(editingDate) ? (
-                    <Button variant="secondary" onClick={() => void handleCreateReceivableFromEdit()} disabled={submitting}>
-                      <Banknote className="h-4 w-4" />
-                      Criar falta receber
-                    </Button>
-                  ) : null}
-                  <Button type="submit" disabled={submitting}>
-                    <Save className="h-4 w-4" />
-                    {submitting ? "Salvando..." : "Salvar jornada"}
-                  </Button>
-                  </div>
-                </div>
-              </form>
-            </CardContent>
-          </Card>
-        </div>
-      ) : null}
 
-      <section className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)] xl:items-start">
-        <div className="min-w-0 space-y-5">
+            {entriesByDate.has(editingDate) && !editingPaid && <details><summary className="cursor-pointer text-sm text-muted">Outras ações</summary><div className="mt-3 flex flex-wrap gap-2"><Button variant="secondary" onClick={() => void handleCreateReceivableFromEdit()}>Gerar cobrança da jornada salva</Button><Button variant="danger" onClick={() => void handleDeleteEdit()}>Excluir jornada</Button></div></details>}
+          </fieldset>
+          <div className="shrink-0 space-y-3 border-t border-border pt-4">{editError && <Notice tone="error">{editError}</Notice>}{editingPaid && <p className="text-sm text-muted">Pagamento registrado. Esta jornada está disponível para consulta.</p>}<div className="flex gap-2"><Button variant="secondary" onClick={closeEdit} disabled={submitting}>{editingPaid ? "Fechar" : "Cancelar"}</Button>{!editingPaid && <Button className="flex-1" type="submit" disabled={submitting}>{submitting ? "Salvando..." : "Salvar jornada"}</Button>}</div></div>
+        </form>
+      </SidePanel>}
+
+      <section className="grid min-w-0 gap-6 2xl:grid-cols-[minmax(0,320px)_minmax(0,1fr)] 2xl:items-start">
+        <div className="grid min-w-0 gap-4 md:grid-cols-2 2xl:block 2xl:space-y-5">
           <Card className="overflow-hidden shadow-line">
             <CardHeader>
               <CardTitle>Ponto do dia</CardTitle>
@@ -1027,22 +970,22 @@ export default function WorkHoursPage() {
                   ))}
                 </Select>
               </Field>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
-                <div className="rounded-lg border border-border bg-elevated p-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-lg border border-border bg-elevated p-3">
                   <p className="text-xs uppercase text-muted">Entrada</p>
                   <p className="mt-2 text-2xl font-semibold text-foreground">{todayEntry?.clockInTime ?? "--:--"}</p>
                 </div>
-                <div className="rounded-lg border border-border bg-elevated p-4">
+                <div className="rounded-lg border border-border bg-elevated p-3">
                   <p className="text-xs uppercase text-muted">Saída</p>
                   <p className="mt-2 text-2xl font-semibold text-foreground">{todayEntry?.clockOutTime ?? "--:--"}</p>
                 </div>
               </div>
               <Button className="h-12 w-full text-base" onClick={handlePunch} disabled={loading || submitting || (!activeEntry && (!canStartToday || !selectedEmployerId))}>
                 <TimerReset className="h-5 w-5" />
-                {submitting ? "Registrando..." : activeEntry ? "Encerrar ponto" : "Bater ponto"}
+                {submitting ? "Registrando..." : activeEntry ? "Encerrar ponto" : "Iniciar ponto"}
               </Button>
               <p className="text-xs leading-5 text-muted">
-                Se houver ponto aberto, o sistema encerra automaticamente às {DAILY_CLOSING_TIME} no horário da Bélgica.
+                {activeEntry ? "Ponto em andamento." : todayEntry ? "Jornada registrada. Use o histórico para ajustar." : isAfterClosing ? "O ponto automático fechou às 20h. Use Adicionar jornada para registrar manualmente." : !selectedEmployerId ? "Selecione um patrão para iniciar." : "Fechamento automático às 20h."}
               </p>
             </CardContent>
           </Card>
@@ -1060,18 +1003,20 @@ export default function WorkHoursPage() {
                   placeholder="12,50"
                 />
               </Field>
-              <div className="rounded-lg border border-border bg-elevated p-4">
+              <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-lg border border-border bg-elevated p-3">
                 <p className="text-xs uppercase text-muted">Total registrado</p>
-                <p className="mt-2 text-3xl font-semibold text-foreground">{entriesLoaded?formatDuration(periodMinutes):"—"}</p>
+                <p className="mt-2 text-2xl font-semibold text-foreground">{entriesLoaded?formatDuration(periodMinutes):"—"}</p>
               </div>
-              <div className="rounded-lg border border-border bg-elevated p-4">
+              <div className="rounded-lg border border-border bg-elevated p-3">
                 <p className="flex items-center gap-2 text-xs uppercase text-muted">
                   <Banknote className="h-4 w-4" />
                   Valor estimado das jornadas
                 </p>
-                <p className="mt-2 text-3xl font-semibold text-foreground">{entriesLoaded?formatMoney(periodValue, profile.defaultCurrency):"—"}</p>
+                <p className="mt-2 text-2xl font-semibold text-foreground">{entriesLoaded?formatMoney(periodValue, profile.defaultCurrency):"—"}</p>
               </div>
-              {!hasValidHourlyRate ? <p className="text-xs leading-5 text-muted">Defina um valor da hora maior que zero para calcular o total financeiro.</p> : null}
+              </div>
+              {!hasValidHourlyRate && periodValue === 0 ? <p className="text-xs leading-5 text-muted">Defina um valor da hora maior que zero para calcular o total financeiro.</p> : null}
             </CardContent>
           </Card>
         </div>
@@ -1083,24 +1028,25 @@ export default function WorkHoursPage() {
                 <CalendarDays className="h-4 w-4" />
                 <span className="truncate">{selectedPeriodLabel}</span>
               </CardTitle>
-              <div className="grid gap-3 md:grid-cols-[minmax(180px,1fr)_auto] md:items-end">
-                <Field label="Filtrar data especifica">
+              <div className="flex flex-wrap items-end gap-3">
+                {periodScope === "month" && <Field label="Mês" className="min-w-0 w-40"><Input type="month" value={selectedMonth} onChange={event => { if(event.target.value){setSelectedMonth(event.target.value); setSelectedDateFilter("");} }}/></Field>}
+                <Field label="Buscar dia" className="min-w-0 w-44">
                   <Input type="date" value={selectedDateFilter} onChange={(event) => handleDateFilterChange(event.target.value)} />
                 </Field>
-                <div className="grid grid-cols-2 gap-2 sm:flex">
-                  <Button className="justify-center" variant="secondary" size="sm" onClick={() => shiftVisibleMonth(-1)}>
+                <div className="flex flex-wrap gap-2">
+                  {periodScope === "month" && <Button className="justify-center" variant="secondary" size="sm" aria-label="Mês anterior" onClick={() => shiftVisibleMonth(-1)}>
                     <ChevronLeft className="h-4 w-4" />
                     Anterior
-                  </Button>
-                  <Button className="justify-center" variant="secondary" size="sm" onClick={() => shiftVisibleMonth(1)}>
+                  </Button>}
+                  {periodScope === "month" && <Button className="justify-center" variant="secondary" size="sm" aria-label="Próximo mês" onClick={() => shiftVisibleMonth(1)}>
                     Próximo
                     <ChevronRight className="h-4 w-4" />
-                  </Button>
+                  </Button>}
                   <Button className="justify-center" variant={periodScope === "month" && !selectedDateFilter ? "primary" : "secondary"} size="sm" onClick={showMonthEntries}>
-                    Mês
+                    Calendário
                   </Button>
                   <Button className="justify-center" variant={periodScope === "all" && !selectedDateFilter ? "primary" : "secondary"} size="sm" onClick={showAllEntries}>
-                    Geral
+                    Todas as jornadas
                   </Button>
                   <Button className="justify-center" variant="ghost" size="sm" onClick={showMonthEntries} disabled={!selectedDateFilter && periodScope === "month"}>
                     Limpar
@@ -1110,69 +1056,16 @@ export default function WorkHoursPage() {
             </div>
           </CardHeader>
           <CardContent className="p-3 sm:p-5">
+            {periodScope === "all" ? !entriesLoaded ? <p className="py-8 text-center text-sm text-muted">As jornadas ainda não foram carregadas.</p> : <WorkEntryHistory key={selectedDateFilter || "all"} entries={selectedPeriodEntries} onEdit={startEdit} employerName={id => getEmployerDisplayName(employers,id)} amount={entry => formatMoney(getEntryAmount(entry,fallbackHourlyRate),profile.defaultCurrency)} paidIds={new Set(workPayments.map(p => p.workEntryId))} /> : <>
             <div className={["grid min-w-0 gap-1.5 sm:gap-2", selectedDateFilter ? "grid-cols-1 sm:grid-cols-[minmax(180px,240px)]" : "grid-cols-7"].join(" ")}>
               {!selectedDateFilter ? weekDays.map((day) => (
                 <div key={day} className="min-w-0 px-1 text-center text-[10px] font-medium uppercase text-muted sm:px-2 sm:text-xs">
                   {day}
                 </div>
               )) : null}
-              {visibleCalendarDays.map((day) => {
-                const entry = entriesByDate.get(day.date);
-                const minutes = entry ? getWorkMinutes(entry) : 0;
-
-                return (
-                  <div
-                    key={day.date}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => startEdit(day.date)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        startEdit(day.date);
-                      }
-                    }}
-                    className={[
-                      "min-w-0 cursor-pointer overflow-hidden rounded-md border p-2 transition sm:min-h-28 sm:rounded-lg sm:p-3",
-                      day.inCurrentMonth ? "border-border bg-elevated" : "border-border/50 bg-panel/50 opacity-50",
-                      day.isToday ? "ring-2 ring-foreground/30" : ""
-                    ].join(" ")}
-                  >
-                    <div className="flex min-w-0 items-center justify-between gap-1">
-                      <span className="text-sm font-medium text-foreground">{day.dayNumber}</span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {entry && workPayments.some((payment) => payment.workEntryId === entry.id) ? <Badge>Pago</Badge> : entry?.closedAutomatically ? <span className="hidden sm:inline-flex"><Badge>20h</Badge></span> : null}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 sm:h-7 sm:w-7"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              startEdit(day.date);
-                            }}
-                            aria-label={`Editar horas de ${formatBelgiumDate(day.date)}`}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                      </div>
-                    </div>
-                    {entry ? (
-                      <div className="mt-2 min-w-0 space-y-1 text-[10px] text-muted [&>p:nth-child(-n+2)]:hidden [&>p]:truncate [&>p:last-child]:hidden sm:mt-3 sm:text-xs sm:[&>p:nth-child(-n+2)]:block sm:[&>p:last-child]:block">
-                        <p>Entrada: {entry.clockInTime}</p>
-                        <p>Saída: {entry.clockOutTime ?? "Aberto"}</p>
-                        <p className="font-medium text-foreground">{formatDuration(minutes)}</p>
-                        <p className="font-medium text-foreground">
-                          {formatMoney(getEntryAmount(entry, fallbackHourlyRate), profile.defaultCurrency)}
-                        </p>
-                        <p>{getEmployerDisplayName(employers, entry.employerId)}</p>
-                      </div>
-                    ) : (
-                      <p className="mt-2 hidden truncate text-xs text-muted sm:block">{entriesLoaded?"Sem ponto":loading?"Carregando...":"Não carregado"}</p>
-                    )}
-                  </div>
-                );
-              })}
+              {visibleCalendarDays.map(day => { const entry = entriesByDate.get(day.date); const paid = entry && workPayments.some(p => p.workEntryId === entry.id); return <button type="button" key={day.date} disabled={!entriesLoaded || submitting} onClick={() => startEdit(day.date)} aria-label={(paid ? "Consultar horas de " : "Editar horas de ") + formatBelgiumDate(day.date)} className={"min-h-24 min-w-0 overflow-hidden rounded-md border p-1.5 text-left transition hover:border-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-28 sm:p-3 " + (!day.inCurrentMonth ? "border-border/50 opacity-40 " : entry ? "border-foreground/20 bg-elevated " : "border-border ") + (day.isToday ? "ring-2 ring-foreground/30" : "")}><span className="block text-sm font-medium">{day.dayNumber}</span>{entry ? <><span className="mt-2 block text-[10px] font-medium sm:text-sm">{formatDuration(getWorkMinutes(entry))}</span><span className="mt-1 hidden truncate text-xs text-muted sm:block">{entry.clockInTime} – {entry.clockOutTime ?? "Aberto"}</span><span className="mt-1 block text-[9px] text-muted sm:text-xs">{paid ? "Pago" : !entry.clockOutTime ? "Em aberto" : ""}</span></> : <span className="mt-2 block text-center text-xs text-muted">{entriesLoaded ? "—" : "..."}</span>}</button>; })}
             </div>
+            </>}
           </CardContent>
         </Card>
       </section>

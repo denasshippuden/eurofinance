@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDownCircle, ArrowUpCircle, BadgeEuro, PiggyBank, WalletCards } from "lucide-react";
+import { Plus, Clock3, ArrowDownCircle, ArrowUpCircle, BadgeEuro, PiggyBank, WalletCards } from "lucide-react";
 import { AiFinancialAssistant } from "@/components/finance/ai-financial-assistant";
 import { CategoryBreakdown } from "@/components/finance/category-breakdown";
 import { MetricCard } from "@/components/finance/metric-card";
@@ -118,18 +118,12 @@ export default function DashboardPage() {
     <div className="space-y-8">
       <header className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div>
-          <div className="flex flex-wrap gap-2">
-            <Badge>{profile.groupName}</Badge>
-            <Badge>Moeda principal: {currency}</Badge>
-            <Badge>Visão: {scopeLabel}</Badge>
-          </div>
-          <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Visão geral</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Saldos e resultados incluem somente lançamentos confirmados pelo dono de cada carteira.
-          </p>
+          <p className="text-xs text-muted">{scopeLabel} · {currency}</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-normal text-foreground">Visão geral</h1>
+
         </div>
         <div className="w-full md:w-64">
-          <Select value={scope} onChange={(event) => handleScopeChange(event.target.value)}>
+          <Select aria-label="Carteira da visão geral" value={scope} onChange={(event) => handleScopeChange(event.target.value)}>
             <option value="all">{profile.role==="master"?"Grupo completo":"Minha carteira"}</option>
             {visibleWalletUsers.map((user) => (
               <option key={user.id} value={user.id}>
@@ -139,7 +133,8 @@ export default function DashboardPage() {
           </Select>
         </div>
       </header>
-      {pendingCount>0&&<Link href="/notifications" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel px-5 py-4 text-sm"><span><strong>{pendingCount} {pendingCount===1?"lançamento aguarda":"lançamentos aguardam"} sua confirmação.</strong> Esses valores ainda não entram na dashboard.</span><span className="font-medium underline">Revisar notificações</span></Link>}
+      <nav aria-label="Ações rápidas" className="flex flex-wrap gap-2"><Link href="/expenses?new=1" className="inline-flex h-10 items-center gap-2 rounded-md bg-foreground px-4 text-sm font-medium text-background"><Plus className="h-4 w-4"/>Novo gasto</Link><Link href="/income?new=1" className="inline-flex h-10 items-center gap-2 rounded-md border border-border px-4 text-sm font-medium"><Plus className="h-4 w-4"/>Nova entrada</Link><Link href="/work-hours" className="inline-flex h-10 items-center gap-2 rounded-md border border-border px-4 text-sm font-medium"><Clock3 className="h-4 w-4"/>Registrar horas</Link></nav>
+      {pendingCount>0&&<Link href="/notifications" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel px-5 py-4 text-sm"><span><strong>{pendingCount} {pendingCount===1?"lançamento aguarda":"lançamentos aguardam"} sua confirmação.</strong></span><span className="font-medium underline">Revisar notificações</span></Link>}
 
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         <MetricCard
@@ -178,7 +173,7 @@ export default function DashboardPage() {
         />
       </section>
 
-      <section className="grid gap-4 lg:grid-cols-[1fr_360px]">
+      <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
         <Card>
           <CardHeader>
             <CardTitle>Saldos por moeda</CardTitle>
@@ -241,7 +236,7 @@ export default function DashboardPage() {
         </div>
         <TransactionTable transactions={latest} showActions={false} emptyTitle="Nenhuma movimentação recente." />
       </section>
-      <div id="assistente-financeiro">
+      <details id="assistente-financeiro" className="rounded-lg border border-border p-4"><summary className="cursor-pointer text-sm font-medium">Análise financeira</summary>
         <AiFinancialAssistant
           monthlyIncome={monthly.income}
           monthlyExpenses={monthly.expenses}
@@ -251,7 +246,7 @@ export default function DashboardPage() {
           scopeLabel={scopeLabel}
           isAdmin={profile.role === "master"}
         />
-      </div>
+      </details>
     </div>
   );
 }

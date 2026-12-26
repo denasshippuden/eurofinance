@@ -50,10 +50,12 @@ function readFiltersFromUrl(userId?: string, walletUsers: FinanceUser[] = [], al
 export function useUrlTransactionFilters(userId?: string, walletUsers: FinanceUser[] = [], allowGroup = true) {
   const walletKey = useMemo(() => walletUsers.map((user) => user.id).join("|"), [walletUsers]);
   const [filters, setFilters] = useState<UrlTransactionFilterState>(() => readFiltersFromUrl(userId, walletUsers, allowGroup));
+  const [appliedFilters, setAppliedFilters] = useState(filters);
 
   useEffect(() => {
     function syncFromHistory() {
-      setFilters(readFiltersFromUrl(userId, walletUsers, allowGroup));
+      const next = readFiltersFromUrl(userId, walletUsers, allowGroup);
+      setFilters(next); setAppliedFilters(next);
     }
 
     window.addEventListener("popstate", syncFromHistory);
@@ -61,7 +63,8 @@ export function useUrlTransactionFilters(userId?: string, walletUsers: FinanceUs
   }, [allowGroup, userId, walletKey]);
 
   useEffect(() => {
-    setFilters(readFiltersFromUrl(userId, walletUsers, allowGroup));
+    const next = readFiltersFromUrl(userId, walletUsers, allowGroup);
+    setFilters(next); setAppliedFilters(next);
   }, [allowGroup, userId, walletKey]);
 
   const commitFilters = useCallback((nextFilters: UrlTransactionFilterState) => {
@@ -96,7 +99,8 @@ export function useUrlTransactionFilters(userId?: string, walletUsers: FinanceUs
       window.localStorage.setItem(getSelectedWalletStorageKey(userId), normalized.walletUserId);
     }
     setFilters(normalized);
+    setAppliedFilters(normalized);
   }, [allowGroup, userId, walletKey]);
 
-  return { filters, setFilters, commitFilters };
+  return { filters, appliedFilters, setFilters, commitFilters };
 }

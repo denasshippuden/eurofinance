@@ -1,12 +1,11 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Save, X } from "lucide-react";
+import { Save } from "lucide-react";
 import { currencyOptions, incomeSources, paymentMethods } from "@/lib/constants";
 import { parseAmount, toInputDate } from "@/lib/format";
 import type { Currency, Transaction, TransactionDraft, TransactionType } from "@/lib/types";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
@@ -20,6 +19,7 @@ interface TransactionFormProps {
   editing?: Transaction | null;
   onCancelEdit?: () => void;
   onSaved?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }
 
 interface FormState {
@@ -48,7 +48,7 @@ function createInitialState(currency: Currency, type: TransactionType, walletUse
   };
 }
 
-export function TransactionForm({ type, editing, onCancelEdit, onSaved }: TransactionFormProps) {
+export function TransactionForm({ type, editing, onCancelEdit, onSaved, onBusyChange }: TransactionFormProps) {
   const { addTransaction, updateTransaction, profile, categories, walletUsers } = useFinance();
   const visibleWalletUsers = getVisibleWalletUsers(profile, walletUsers);
   const [form, setForm] = useState<FormState>(() => createInitialState(profile.defaultCurrency, type, profile.appUserId));
@@ -89,6 +89,7 @@ export function TransactionForm({ type, editing, onCancelEdit, onSaved }: Transa
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting) return;
     setMessage(null);
 
     const amount = parseAmount(form.amount);
@@ -142,6 +143,7 @@ export function TransactionForm({ type, editing, onCancelEdit, onSaved }: Transa
     };
 
     setSubmitting(true);
+    onBusyChange?.(true);
 
     try {
       if (editing) {
@@ -161,28 +163,17 @@ export function TransactionForm({ type, editing, onCancelEdit, onSaved }: Transa
       });
     } finally {
       setSubmitting(false);
+      onBusyChange?.(false);
     }
   }
 
-  const title = editing ? "Editar registro" : type === "expense" ? "Novo gasto" : "Nova entrada";
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center justify-between gap-4">
-          <CardTitle>{title}</CardTitle>
-          {editing ? (
-            <Button variant="ghost" size="sm" onClick={onCancelEdit}>
-              <X className="h-4 w-4" />
-              Cancelar
-            </Button>
-          ) : null}
-        </div>
-      </CardHeader>
-      <CardContent>
-        <form className="space-y-4" onSubmit={handleSubmit}>
+        <form className="flex h-full min-h-0 flex-col" onSubmit={handleSubmit}>
+          <fieldset disabled={submitting} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto pb-5 pr-1">
           <Field label="Descrição">
             <Input
+              autoFocus
               value={form.description}
               onChange={(event) => updateField("description", event.target.value)}
               placeholder={type === "expense" ? "Ex: Assinatura de software" : "Ex: Pagamento de cliente"}
@@ -211,7 +202,7 @@ export function TransactionForm({ type, editing, onCancelEdit, onSaved }: Transa
             </Field>
           </div>
 
-          <Field label="Carteira do usuário">
+          {visibleWalletUsers.length > 1 && <Field label="Carteira do usuário">
             <Select value={form.walletUserId} onChange={(event) => updateField("walletUserId", event.target.value)}>
               {visibleWalletUsers.map((user) => (
                 <option key={user.id} value={user.id}>
@@ -219,7 +210,7 @@ export function TransactionForm({ type, editing, onCancelEdit, onSaved }: Transa
                 </option>
               ))}
             </Select>
-          </Field>
+          </Field>}
 
           {type === "expense" ? (
             <div className="grid gap-4 sm:grid-cols-2">
@@ -258,18 +249,21 @@ export function TransactionForm({ type, editing, onCancelEdit, onSaved }: Transa
             <Input type="date" value={form.date} onChange={(event) => updateField("date", event.target.value)} required />
           </Field>
 
-          <Field label="Observação opcional">
+          <details><summary className="cursor-pointer text-sm text-muted">Adicionar observação</summary><Field label="Observação opcional" className="mt-3">
             <Textarea value={form.notes} onChange={(event) => updateField("notes", event.target.value)} placeholder="Contexto, recibo, cliente ou detalhes internos." />
-          </Field>
+          </Field></details>
 
+          </fieldset>
+          <div className="shrink-0 space-y-3 border-t border-border pt-4">
           {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
 
-          <Button type="submit" className="w-full" disabled={submitting}>
+          <div className="flex gap-2">
+          <Button variant="secondary" disabled={submitting} onClick={onCancelEdit}>Cancelar</Button>
+          <Button type="submit" className="flex-1" disabled={submitting}>
             <Save className="h-4 w-4" />
             {submitting ? "Salvando..." : editing ? "Salvar alterações" : "Registrar"}
           </Button>
+          </div></div>
         </form>
-      </CardContent>
-    </Card>
   );
 }

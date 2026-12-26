@@ -4,26 +4,28 @@ import { CalendarDays, RotateCcw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { getCurrentYearBounds, getMonthBounds, getPreviousMonthBounds, getTodayBounds, normalizePeriod, type PeriodValue } from "@/lib/date-period";
+import { getCurrentYearBounds, getMonthBounds, getPreviousMonthBounds, getTodayBounds, type PeriodValue } from "@/lib/date-period";
 
 interface PeriodFilterProps {
   value: PeriodValue;
   onChange(value: PeriodValue): void;
   onApply(): void;
   onClear(): void;
+  onQuickApply?(value: PeriodValue): void;
 }
 
 const shortcuts = [
   { label: "Hoje", getValue: getTodayBounds },
-  { label: "Este mes", getValue: getMonthBounds },
-  { label: "Mes anterior", getValue: getPreviousMonthBounds },
+  { label: "Este mês", getValue: getMonthBounds },
+  { label: "Mês anterior", getValue: getPreviousMonthBounds },
   { label: "Este ano", getValue: getCurrentYearBounds }
 ];
 
-export function PeriodFilter({ value, onChange, onApply, onClear }: PeriodFilterProps) {
+export function PeriodFilter({ value, onChange, onApply, onClear, onQuickApply }: PeriodFilterProps) {
   function update(next: PeriodValue) {
-    onChange(normalizePeriod({ ...value, ...next }));
+    onChange({ ...value, ...next });
   }
+  const invalidRange = Boolean(value.startDate && value.endDate && value.startDate > value.endDate);
 
   return (
     <section className="rounded-lg border border-border bg-panel p-4">
@@ -38,7 +40,7 @@ export function PeriodFilter({ value, onChange, onApply, onClear }: PeriodFilter
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap lg:justify-end">
-          <Button className="justify-center" onClick={onApply}>
+          <Button className="justify-center" onClick={onApply} disabled={invalidRange}>
             <Search className="h-4 w-4" />
             Aplicar
           </Button>
@@ -48,6 +50,7 @@ export function PeriodFilter({ value, onChange, onApply, onClear }: PeriodFilter
           </Button>
         </div>
       </div>
+      {invalidRange && <p role="alert" className="mt-2 text-sm text-danger">A data final deve ser igual ou posterior à inicial.</p>}
 
       <div className="mt-3 flex flex-wrap gap-2">
         <span className="inline-flex h-8 items-center gap-2 text-xs text-muted">
@@ -55,7 +58,7 @@ export function PeriodFilter({ value, onChange, onApply, onClear }: PeriodFilter
           Atalhos
         </span>
         {shortcuts.map((shortcut) => (
-          <Button key={shortcut.label} variant="ghost" size="sm" onClick={() => onChange(shortcut.getValue())}>
+          <Button key={shortcut.label} variant="ghost" size="sm" onClick={() => (onQuickApply ?? onChange)(shortcut.getValue())}>
             {shortcut.label}
           </Button>
         ))}
