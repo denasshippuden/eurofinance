@@ -15,7 +15,7 @@ export async function loadSupabaseAuthUser(
 
   if (error) throw error;
   if (!user.email || !data?.app_user_id || !data.group_id ||
-      (data.role !== "member" && data.role !== "master")) {
+      (data.role !== "member" && data.role !== "master" && data.role !== "manager")) {
     return null;
   }
 

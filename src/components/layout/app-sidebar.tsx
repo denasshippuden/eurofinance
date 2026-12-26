@@ -32,7 +32,7 @@ import { useFinance } from "@/components/providers/finance-provider";
 
 const navigation = [
   { href: "/dashboard", label: "Visão geral", icon: LayoutDashboard },
-  { href: "/management", label: "Gerência", icon: ShieldCheck, adminOnly: true },
+  { href: "/management", label: "Gerência", icon: ShieldCheck, managementOnly: true },
   { href: "/expenses", label: "Gastos", icon: ArrowDownCircle },
   { href: "/fixed-expenses", label: "Contas fixas", icon: CalendarClock },
   { href: "/income", label: "Entradas", icon: ArrowUpCircle },
@@ -68,7 +68,10 @@ export function AppSidebar() {
   const { user, logout } = useAuth();
   const { profile, updateProfile } = useFinance();
   const isLightTheme = profile.theme === "light";
-  const visibleNavigation = navigation.filter((item) => !item.adminOnly || profile.role === "master");
+  const visibleNavigation = navigation.filter((item) =>
+    (!item.adminOnly || profile.role === "master") &&
+    (!item.managementOnly || profile.role === "master" || profile.role === "manager")
+  );
   const starkActive = isStarkRoute(pathname);
   const StarkIcon = starkNavigation.icon;
   const SettingsIcon = settingsNavigation.icon;
@@ -175,7 +178,7 @@ export function AppSidebar() {
             <p className="truncate text-sm font-medium text-foreground">{user?.name}</p>
             <p className="truncate text-xs text-muted">{user?.email}</p>
             <p className="mt-1 truncate text-xs text-muted">
-              {user?.groupName} · {user?.role === "master" ? "Master" : "Membro"}
+              {user?.groupName} · {user?.role === "master" ? "Master" : user?.role === "manager" ? "Gerente" : "Membro"}
             </p>
           </div>
           <Button

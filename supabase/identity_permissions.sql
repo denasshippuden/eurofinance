@@ -28,7 +28,7 @@ begin
      or jsonb_typeof(assignment->'group_id') is distinct from 'string'
      or jsonb_typeof(assignment->'role') is distinct from 'string'
      or assigned_id is null or assigned_group_name is null
-     or assigned_role is null or assigned_role not in ('member', 'master')
+     or assigned_role is null or assigned_role not in ('member', 'master', 'manager')
      or normalized_email = '' then
     raise exception 'Invalid administrative FinanceOS account assignment';
   end if;
@@ -111,7 +111,8 @@ declare
   application_tables constant text[] := array[
     'finance_groups', 'profiles', 'categories', 'transactions', 'audit_entries',
     'time_entries', 'receivables', 'employers', 'payments', 'payment_items',
-    'recurring_expenses', 'recurring_expense_instances', 'refunds'
+    'recurring_expenses', 'recurring_expense_instances', 'refunds',
+    'work_manager_assignments', 'work_hour_audit', 'work_hour_payments'
   ];
   candidate record;
   unsafe_default record;

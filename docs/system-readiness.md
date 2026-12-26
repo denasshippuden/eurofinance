@@ -1,5 +1,7 @@
 # EuroAP — revisão do sistema
 
+A Gerência foi ampliada para gerir horas designadas e registrar pagamentos feitos por fora. Consulte `docs/work-management.md` para as regras de IDs, permissões e instalação de `supabase/work_management.sql`. O resumo abaixo descreve a entrega anterior.
+
 ## Entrega desta revisão
 
 - Gerência em `/management`, disponível para o papel master existente, com resultado mensal por moeda, carteiras e histórico recente de alterações de transações. A visão usa somente os dados carregados do grupo atual; não cria um novo papel nem amplia permissões no banco.

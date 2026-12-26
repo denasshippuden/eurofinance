@@ -59,6 +59,20 @@ export function getBelgiumTime(date = new Date()) {
   }).format(date);
 }
 
+export function getBelgiumTimestamp(dateKey: string, time: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("Data ou horário inválido.");
+  const wall = Date.parse(`${dateKey}T${time}:00Z`);
+  if (!Number.isFinite(wall) || new Date(wall).toISOString().slice(0,10) !== dateKey) throw new Error("Data ou horário inválido.");
+  let instant = wall;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const date = new Date(instant);
+    const rendered = Date.parse(`${getBelgiumDateKey(date)}T${getBelgiumTime(date)}:00Z`);
+    if (rendered === wall) return date.toISOString();
+    instant += wall - rendered;
+  }
+  throw new Error("Este horário não existe na Bélgica devido à mudança de horário de verão.");
+}
+
 export function formatBelgiumDate(dateKey: string) {
   const [year, month, day] = dateKey.split("-").map(Number);
   return new Intl.DateTimeFormat("pt-BR", {

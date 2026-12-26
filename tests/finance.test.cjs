@@ -211,3 +211,9 @@ test('Supabase identity requires a provisioned profile and propagates lookup fai
     /lookup failed/
   );
 });
+
+test('manager identity is accepted only from the persisted provisioned profile', async () => {
+  const result = await loadSupabaseAuthUser(profileLookup({data:{app_user_id:'manager-a',name:'Gerente',group_id:'group-a',group_name:'Grupo A',role:'manager'}}),{id:'auth-a',email:'manager@example.test'});
+  assert.equal(result.role,'manager');
+  assert.equal(result.id,'manager-a');
+});

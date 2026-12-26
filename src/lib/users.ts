@@ -37,6 +37,14 @@ export const appUsers: FinanceUser[] = [
     groupId: "group-b",
     groupName: "Grupo B",
     role: "member"
+  },
+  {
+    id: "manager-demo",
+    email: "gerente@financeos.local",
+    name: "Gerente de demonstração",
+    groupId: "group-a",
+    groupName: "Grupo A",
+    role: "manager"
   }
 ];
 
@@ -54,7 +62,8 @@ export function findAppUserById(userId: string) {
 }
 
 export function getUsersByGroup(groupId: string) {
-  return appUsers.filter((user) => user.groupId === groupId);
+  const cloud = process.env.NEXT_PUBLIC_AUTH_PROVIDER === "supabase" || process.env.NEXT_PUBLIC_DATA_SOURCE === "supabase";
+  return appUsers.filter((user) => user.groupId === groupId && (!cloud || user.id !== "manager-demo"));
 }
 
 export function getWalletUserName(userId: string) {

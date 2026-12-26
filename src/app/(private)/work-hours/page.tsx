@@ -17,6 +17,7 @@ import { createEntityId, getEmployerDisplayName, type Employer, type Receivable 
 import { formatMoney, parseAmount } from "@/lib/format";
 import { formatPdfDate, formatPdfDateTime, formatPdfMoney, getPdfHtmlLang, pdfLanguageLabels, type PdfLanguage } from "@/lib/pdf-language";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { loadOwnLocalWorkEntries, saveOwnLocalWorkEntries, loadOwnWorkPayments, type WorkHourPayment } from "@/lib/work-management";
 import {
   BELGIUM_TIME_ZONE,
   DAILY_CLOSING_TIME,
@@ -28,6 +29,7 @@ import {
   formatDuration,
   getBelgiumDateKey,
   getBelgiumTime,
+  getBelgiumTimestamp,
   getWorkMinutes,
   shiftMonth,
   shouldAutoCloseEntry,
@@ -87,7 +89,7 @@ const workHoursPdfCopy: Record<
     general: "Geral",
     totalHours: "Total de horas",
     defaultHourlyRate: "Valor hora padr\u00e3o",
-    finalValue: "Valor final",
+    finalValue: "Valor estimado",
     date: "Data",
     clockIn: "Entrada",
     clockOut: "Sa\u00edda",
@@ -105,7 +107,7 @@ const workHoursPdfCopy: Record<
     general: "G\u00e9n\u00e9ral",
     totalHours: "Total des heures",
     defaultHourlyRate: "Taux horaire par d\u00e9faut",
-    finalValue: "Montant final",
+    finalValue: "Montant estimé",
     date: "Date",
     clockIn: "Entr\u00e9e",
     clockOut: "Sortie",
@@ -131,7 +133,7 @@ function escapeHtml(value: string) {
 }
 
 function buildEditedTimestamp(dateKey: string, time: string) {
-  return new Date(`${dateKey}T${time}:00Z`).toISOString();
+  return getBelgiumTimestamp(dateKey, time);
 }
 
 function getEntryPaymentType(entry?: WorkEntry): PaymentType {
@@ -215,10 +217,6 @@ function toWorkEntryRow(entry: WorkEntry, authUserId: string) {
   };
 }
 
-function getStorageKey(appUserId: string) {
-  return `financeos:work-hours:${appUserId}`;
-}
-
 function getHourlyRateStorageKey(appUserId: string) {
   return `financeos:work-hours-rate:${appUserId}`;
 }
@@ -227,6 +225,7 @@ export default function WorkHoursPage() {
   const { profile } = useFinance();
   const { markWorkHoursRecorded } = useStark();
   const [entries, setEntries] = useState<WorkEntry[]>([]);
+  const [workPayments, setWorkPayments] = useState<WorkHourPayment[]>([]);
   const [employers, setEmployers] = useState<Employer[]>([]);
   const [selectedEmployerId, setSelectedEmployerId] = useState("");
   const [hourlyRate, setHourlyRate] = useState("0");
@@ -308,14 +307,13 @@ export default function WorkHoursPage() {
 
   async function loadEntries() {
     if (!useSupabase) {
-      const stored = window.localStorage.getItem(getStorageKey(profile.appUserId));
-      return stored ? (JSON.parse(stored) as WorkEntry[]) : [];
+      return loadOwnLocalWorkEntries(profile);
     }
 
     const client = getSupabaseBrowserClient();
 
     if (!client) {
-      return [];
+      throw new Error("Conexão com o servidor indisponível.");
     }
 
     const authUserId = await getAuthUserId();
@@ -332,7 +330,7 @@ export default function WorkHoursPage() {
     return ((data ?? []) as WorkEntryRow[]).map(toWorkEntry);
   }
 
-  async function persistEntry(entry: WorkEntry) {
+  async function persistEntry(entry: WorkEntry, expectedEntry = entries.find((item) => item.id === entry.id)) {
     if (!useSupabase) {
       return;
     }
@@ -340,15 +338,18 @@ export default function WorkHoursPage() {
     const client = getSupabaseBrowserClient();
 
     if (!client) {
-      return;
+      throw new Error("Conexão com o servidor indisponível.");
     }
 
     const authUserId = await getAuthUserId();
-    const { error } = await client.from("time_entries").upsert(toWorkEntryRow(entry, authUserId));
+    const row = toWorkEntryRow(entry, authUserId);
+    const result = expectedEntry
+      ? await client.from("time_entries").update(row).eq("id",entry.id).eq("auth_user_id",authUserId).eq("updated_at",expectedEntry.updatedAt).select("id,updated_at").maybeSingle()
+      : await client.from("time_entries").insert(row).select("id,updated_at").single();
 
-    if (error) {
-      throw new Error(error.message);
-    }
+    if (result.error) throw new Error(result.error.message);
+    if (!result.data) throw new Error("As horas foram alteradas. Atualize a página antes de salvar.");
+    entry.updatedAt = result.data.updated_at;
   }
 
   async function deletePersistedEntry(entry: WorkEntry) {
@@ -359,20 +360,21 @@ export default function WorkHoursPage() {
     const client = getSupabaseBrowserClient();
 
     if (!client) {
-      return;
+      throw new Error("Conexão com o servidor indisponível.");
     }
 
     const authUserId = await getAuthUserId();
-    const { error } = await client.from("time_entries").delete().eq("id", entry.id).eq("auth_user_id", authUserId);
+    const { data, error } = await client.from("time_entries").delete().eq("id", entry.id).eq("auth_user_id", authUserId).eq("updated_at",entry.updatedAt).select("id").maybeSingle();
 
     if (error) {
       throw new Error(error.message);
     }
+    if (!data) throw new Error("As horas foram alteradas. Atualize a página antes de excluir.");
   }
 
-  function persistLocal(nextEntries: WorkEntry[]) {
+  function persistLocal(nextEntries: WorkEntry[], expected = entries) {
     if (!useSupabase) {
-      window.localStorage.setItem(getStorageKey(profile.appUserId), JSON.stringify(nextEntries));
+      saveOwnLocalWorkEntries(profile, nextEntries, expected);
     }
   }
 
@@ -440,8 +442,8 @@ export default function WorkHoursPage() {
     const changed = normalized.filter((entry, index) => entry !== nextEntries[index]);
 
     if (changed.length > 0) {
-      persistLocal(normalized);
-      await Promise.all(changed.map(persistEntry));
+      persistLocal(normalized, nextEntries);
+      await Promise.all(changed.map((entry) => persistEntry(entry, nextEntries.find((item) => item.id === entry.id))));
     }
 
     return normalized;
@@ -452,11 +454,12 @@ export default function WorkHoursPage() {
 
     async function run() {
       try {
-        const [loadedEntries, loadedEmployers] = await Promise.all([loadEntries(), loadEmployers(profile, useSupabase)]);
+        const [loadedEntries, loadedEmployers, payments] = await Promise.all([loadEntries(), loadEmployers(profile, useSupabase), loadOwnWorkPayments(profile)]);
         const normalizedEntries = await normalizeEntries(loadedEntries);
 
         if (mounted) {
           setEntries(normalizedEntries);
+          setWorkPayments(payments);
           setEmployers(loadedEmployers);
           const queryEmployerId = new URLSearchParams(window.location.search).get("employerId");
           const fallbackEmployerId = loadedEmployers.find((employer) => employer.active)?.id ?? "";
@@ -496,8 +499,9 @@ export default function WorkHoursPage() {
         const changed = normalized.filter((entry, index) => entry !== current[index]);
 
         if (changed.length > 0) {
-          persistLocal(normalized);
-          void Promise.all(changed.map(persistEntry)).catch((error) => {
+          try { persistLocal(normalized, current); }
+          catch (error) { setMessage({tone:"error",text:getWorkHoursErrorMessage(error)}); return current; }
+          void Promise.all(changed.map((entry) => persistEntry(entry, current.find((item) => item.id === entry.id)))).catch((error) => {
             setMessage({
               tone: "error",
               text: getWorkHoursErrorMessage(error)
@@ -576,6 +580,10 @@ export default function WorkHoursPage() {
 
   function startEdit(date: string) {
     const entry = entriesByDate.get(date);
+    if (entry && workPayments.some((payment) => payment.workEntryId === entry.id)) {
+      setMessage({tone:"success",text:"Esta jornada tem pagamento registrado e está disponível somente para consulta."});
+      return;
+    }
 
     setEditingDate(date);
     setEditClockIn(entry?.clockInTime ?? "09:00");
@@ -896,6 +904,7 @@ export default function WorkHoursPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" disabled={submitting} onClick={() => window.location.reload()}>Atualizar jornadas</Button>
           <Badge>Hoje: {formatBelgiumDate(today)}</Badge>
           <Badge>Agora: {currentBelgiumTime}</Badge>
           <Select className="w-36" aria-label="Idioma do PDF" value={pdfLanguage} onChange={(event) => setPdfLanguage(event.target.value as PdfLanguage)}>
@@ -910,6 +919,7 @@ export default function WorkHoursPage() {
       </header>
 
       {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
+      {workPayments.length > 0 && <Card><CardHeader><CardTitle>Pagamentos das suas jornadas</CardTitle></CardHeader><CardContent className="space-y-3"><p className="text-sm text-muted">Pagamentos feitos por fora e registrados pela gerência. As jornadas pagas ficam disponíveis somente para consulta.</p>{workPayments.filter((payment) => selectedPeriodEntries.some((entry) => entry.id === payment.workEntryId)).map((payment) => <p key={payment.id} className="text-sm">{formatMoney(payment.amount,payment.currency)} · {formatBelgiumDate(payment.paidOn)} · {payment.method} · ref. {payment.reference}</p>)}</CardContent></Card>}
       {editingDate ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-background/80 p-4 backdrop-blur-sm">
           <Card className="max-h-[92vh] w-full max-w-md overflow-y-auto">
@@ -1062,7 +1072,7 @@ export default function WorkHoursPage() {
               <div className="rounded-lg border border-border bg-elevated p-4">
                 <p className="flex items-center gap-2 text-xs uppercase text-muted">
                   <Banknote className="h-4 w-4" />
-                  Valor final
+                  Valor estimado das jornadas
                 </p>
                 <p className="mt-2 text-3xl font-semibold text-foreground">{formatMoney(periodValue, profile.defaultCurrency)}</p>
               </div>
@@ -1136,7 +1146,7 @@ export default function WorkHoursPage() {
                     <div className="flex min-w-0 items-center justify-between gap-1">
                       <span className="text-sm font-medium text-foreground">{day.dayNumber}</span>
                       <div className="flex shrink-0 items-center gap-1">
-                        {entry?.closedAutomatically ? <span className="hidden sm:inline-flex"><Badge>20h</Badge></span> : null}
+                        {entry && workPayments.some((payment) => payment.workEntryId === entry.id) ? <Badge>Pago</Badge> : entry?.closedAutomatically ? <span className="hidden sm:inline-flex"><Badge>20h</Badge></span> : null}
                           <Button
                             variant="ghost"
                             size="icon"
