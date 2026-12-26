@@ -20,6 +20,8 @@ export interface FinanceRepository {
   addTransaction(input: TransactionDraft): Promise<TransactionMutationResult>;
   updateTransaction(id: string, input: TransactionDraft): Promise<TransactionMutationResult>;
   deleteTransaction(id: string): Promise<AuditEntry>;
+  decideTransaction(id: string, revision: number, decision: "confirmed" | "rejected"): Promise<Transaction>;
+  reopenTransaction(id: string, revision: number): Promise<Transaction>;
   listRecurringExpenses(status?: "active" | "paused" | "all"): Promise<RecurringExpense[]>;
   addRecurringExpense(input: RecurringExpenseDraft): Promise<RecurringExpense>;
   updateRecurringExpense(id: string, input: RecurringExpenseDraft): Promise<RecurringExpense>;

@@ -1,5 +1,7 @@
 # Gerência de horas e pagamentos externos
 
+Atualização: a integração com a dashboard agora usa pedidos de confirmação descritos em `docs/transaction-confirmations.md`. Instalar `finance_confirmations.sql` depois deste módulo para que cada pagamento de horas gere uma entrada pendente para o trabalhador, vinculada por ID, sem duplicação e sem aprovação automática.
+
 ## Regras de acesso
 
 - `master`: define cargos e vínculos dentro do próprio grupo e acompanha as horas da equipe.
@@ -17,7 +19,7 @@ Os horários são interpretados em Europe/Brussels. Jornadas são do mesmo dia; 
 
 ## Pagamentos
 
-O fluxo registra pagamentos **já realizados por fora**, conforme confirmado pelo usuário. Não chama banco ou provedor de pagamentos, não agenda transferência e não gera automaticamente transação financeira ou baixa de título em A receber. Títulos já criados nessa outra área devem ser conciliados separadamente para evitar contabilizar o mesmo recebimento duas vezes.
+O fluxo registra pagamentos **já realizados por fora**, conforme confirmado pelo usuário. Não chama banco ou provedor de pagamentos nem agenda transferência. Com o módulo de confirmações instalado, cria uma entrada pendente para o trabalhador; ela só entra nos totais após reconhecimento pelo destinatário. Não baixa automaticamente títulos em A receber. Títulos já criados nessa outra área devem ser conciliados separadamente para evitar contabilizar o mesmo recebimento duas vezes.
 
 Nesta versão o registro quita **uma jornada inteira**. O total é calculado novamente no servidor e comparado com a versão e o valor conferidos na tela. A moeda é confirmada explicitamente, sem presumir que a moeda atual do perfil é a moeda combinada. Data, forma e referência são obrigatórias; a data não pode estar no futuro. Cada jornada admite um pagamento e cada solicitação possui chave de idempotência. Repetir a mesma solicitação não duplica o registro.
 

@@ -3,7 +3,6 @@ import type { AuthUser } from "@/lib/auth";
 import { expenseCategories, incomeSources } from "@/lib/constants";
 import type { FinanceRepository } from "@/lib/data/finance-repository";
 import { getDueDateForMonth } from "@/lib/date-period";
-import { createMockSnapshot } from "@/lib/mock-data";
 import type {
   AuditAction,
   AuditEntry,
@@ -46,6 +45,13 @@ type TransactionRow = {
   updated_by_name: string;
   created_at: string;
   updated_at: string;
+  confirmation_revision?: number;
+  confirmation_status?: "pending" | "confirmed" | "rejected";
+  confirmation_decided_at?: string;
+  confirmation_decided_by?: string;
+  origin_kind?: "receivable_payment" | "work_payment" | null;
+  origin_id?: string | null;
+  origin_item_id?: string | null;
 };
 
 type RecurringExpenseRow = {
@@ -141,7 +147,14 @@ function toTransaction(row: TransactionRow): Transaction {
     updatedByUserId: row.updated_by_user_id,
     updatedByName: row.updated_by_name,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    confirmationRevision: row.confirmation_revision ?? 1,
+    confirmationStatus: row.confirmation_status ?? "pending",
+    confirmationDecidedAt: row.confirmation_decided_at,
+    confirmationDecidedBy: row.confirmation_decided_by,
+    originKind: row.origin_kind ?? undefined,
+    originId: row.origin_id ?? undefined,
+    originItemId: row.origin_item_id ?? undefined
   };
 }
 
@@ -386,13 +399,31 @@ async function queryTransactions(client: SupabaseClient, groupId: string, filter
     query = query.lte("date", filters.endDate);
   }
 
-  const { data, error } = await query.order("date", { ascending: filters.sort === "oldest" });
-
-  if (error) {
-    throw error;
+  query=query.order("date", { ascending: filters.sort === "oldest" }).order("id");
+  let rows:Transaction[]=[];
+  for(let offset=0;;offset+=500) {
+    const {data,error}=await query.range(offset,offset+499);
+    if(error)throw error;
+    rows.push(...((data??[]) as TransactionRow[]).map(toTransaction));
+    if((data?.length??0)<500)break;
   }
-
-  let rows = ((data ?? []) as TransactionRow[]).map(toTransaction);
+  const decisions=new Map<string,{decision:"confirmed"|"rejected";decided_at:string;actor_app_user_id:string}>();
+  for(let batch=0;batch<rows.length;batch+=100) {
+    const ids=rows.slice(batch,batch+100).map((item)=>item.id);
+    for(let offset=0;;offset+=500) {
+      const {data,error}=await client.from("finance_confirmations").select("transaction_id,confirmation_revision,decision,decided_at,actor_app_user_id").eq("group_id",groupId).in("transaction_id",ids).order("transaction_id").order("confirmation_revision").range(offset,offset+499);
+      if(error) {
+        if(error.code==="42P01"||error.code==="PGRST205")break;
+        throw new Error("Não foi possível consultar as confirmações dos lançamentos.");
+      }
+      for(const row of data??[])decisions.set(`${row.transaction_id}:${row.confirmation_revision}`,row);
+      if((data?.length??0)<500)break;
+    }
+  }
+  rows=rows.map((item)=>{
+    const decision=decisions.get(`${item.id}:${item.confirmationRevision??1}`);
+    return decision?{...item,confirmationStatus:decision.decision,confirmationDecidedAt:decision.decided_at,confirmationDecidedBy:decision.actor_app_user_id}:{...item,confirmationStatus:"pending",confirmationDecidedAt:undefined,confirmationDecidedBy:undefined};
+  });
   const search = filters.search?.trim().toLowerCase();
 
   if (search) {
@@ -478,7 +509,7 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
       return {
         profile,
         groups: financeGroups,
-        walletUsers: getUsersByGroup(sessionActor.groupId),
+        walletUsers: [...getUsersByGroup(sessionActor.groupId).filter(person=>person.id!==sessionActor.id),sessionActor],
         transactions,
         categories: await ensureCategories(client, authUserId, sessionActor, (categories ?? []) as CategoryRow[]),
         auditEntries: ((audits ?? []) as AuditRow[]).map(toAuditEntry),
@@ -489,6 +520,19 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
     async listTransactions(filters = {}) {
       const { actor: sessionActor } = await getSessionContext(client, actor);
       return queryTransactions(client, sessionActor.groupId, filters);
+    },
+
+    async decideTransaction(id, revision, decision) {
+      const {data,error}=await client.rpc("decide_finance_transaction",{p_id:id,p_revision:revision,p_decision:decision});
+      if(error)throw new Error(error.code==="PGRST202" || error.code==="42883"?"As confirmações ainda precisam ser ativadas no banco. Solicite a atualização ao responsável.":error.message);
+      if(!data)throw new Error("Não foi possível confirmar o lançamento.");
+      return toTransaction(data as TransactionRow);
+    },
+    async reopenTransaction(id,revision) {
+      const {data,error}=await client.rpc("reopen_finance_transaction",{p_id:id,p_revision:revision});
+      if(error)throw new Error(error.code==="PGRST202"?"As confirmações ainda precisam ser ativadas no banco.":error.message);
+      if(!data)throw new Error("Não foi possível reabrir o lançamento.");
+      return toTransaction(data as TransactionRow);
     },
 
     async addTransaction(input: TransactionDraft) {
@@ -746,43 +790,7 @@ export function createSupabaseRepository(client: SupabaseClient, actor: AuthUser
     },
 
     async resetDemoData(): Promise<FinanceSnapshot> {
-      const { authUserId, actor: sessionActor } = await getSessionContext(client, actor);
-      const snapshot = createMockSnapshot(sessionActor);
-
-      await client.from("transactions").delete().eq("user_id", authUserId);
-
-      const ownTransactions = snapshot.transactions.filter((transaction) => transaction.walletUserId === sessionActor.id);
-      const { error } = await client.from("transactions").insert(
-        ownTransactions.map((transaction) => ({
-          ...toTransactionRow(
-            {
-              type: transaction.type,
-              description: transaction.description,
-              amount: transaction.amount,
-              currency: transaction.currency,
-              category: transaction.category,
-              walletUserId: transaction.walletUserId,
-              walletUserName: transaction.walletUserName,
-              paymentMethod: transaction.paymentMethod,
-              source: transaction.source,
-              notes: transaction.notes,
-              date: transaction.date
-            },
-            authUserId,
-            sessionActor
-          ),
-          created_by_user_id: sessionActor.id,
-          created_by_name: sessionActor.name,
-          updated_by_user_id: sessionActor.id,
-          updated_by_name: sessionActor.name
-        }))
-      );
-
-      if (error) {
-        throw error;
-      }
-
-      return this.load();
+      throw new Error("A restauração de dados demonstrativos está disponível somente no modo local.");
     }
   };
 }

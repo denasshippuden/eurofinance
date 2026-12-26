@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { ArrowDownCircle, ArrowUpCircle, BadgeEuro, PiggyBank, WalletCards } from "lucide-react";
 import { AiFinancialAssistant } from "@/components/finance/ai-financial-assistant";
 import { CategoryBreakdown } from "@/components/finance/category-breakdown";
@@ -24,24 +25,32 @@ import { useStark } from "@/components/providers/stark-provider";
 import { getBusinessMonthKey, getDueDateForMonth } from "@/lib/date-period";
 import { getSelectedWalletStorageKey } from "@/lib/use-url-transaction-filters";
 import { getVisibleWalletUsers } from "@/lib/users";
+import { getConfirmedTransactions, getPendingTransactions } from "@/lib/finance-confirmations";
 
 export default function DashboardPage() {
   const { profile, transactions, walletUsers, auditEntries, recurringExpenses } = useFinance();
   const { markMonthlySummaryReviewed, updateContextualTip } = useStark();
   const currency = profile.defaultCurrency;
-  const visibleWalletUsers = useMemo(() => getVisibleWalletUsers(profile, walletUsers), [profile, walletUsers]);
+  const visibleWalletUsers = useMemo(() => {
+    const people=walletUsers.filter(person=>person.groupId===profile.groupId);
+    if(!people.some(person=>person.id===profile.appUserId))people.push({id:profile.appUserId,name:profile.name,email:profile.email??"",role:profile.role,groupId:profile.groupId,groupName:profile.groupName});
+    if(profile.role==="master")for(const item of transactions.filter(item=>item.groupId===profile.groupId))if(!people.some(person=>person.id===item.walletUserId))people.push({id:item.walletUserId,name:item.walletUserName,email:"",role:"member",groupId:profile.groupId,groupName:profile.groupName});
+    return getVisibleWalletUsers(profile,people);
+  }, [profile, walletUsers,transactions]);
+  const confirmedTransactions=useMemo(()=>getConfirmedTransactions(transactions).filter(item=>item.groupId===profile.groupId&&(profile.role==="master"||item.walletUserId===profile.appUserId)),[transactions,profile.groupId,profile.role,profile.appUserId]);
+  const pendingCount=getPendingTransactions(transactions,profile.appUserId,profile.groupId).length;
   function getInitialScope() {
     const stored = typeof window === "undefined" ? null : window.localStorage.getItem(getSelectedWalletStorageKey(profile.id));
     return stored === "all" || visibleWalletUsers.some((user) => user.id === stored) ? stored! : "all";
   }
   const [scope, setScope] = useState(getInitialScope);
   const scopedTransactions = useMemo(
-    () => (scope === "all" ? transactions : transactions.filter((transaction) => transaction.walletUserId === scope)),
-    [scope, transactions]
+    () => (scope === "all" ? confirmedTransactions : confirmedTransactions.filter((transaction) => transaction.walletUserId === scope)),
+    [scope, confirmedTransactions]
   );
   const scopedAuditEntries = useMemo(
-    () => (scope === "all" ? auditEntries : auditEntries.filter((entry) => entry.actorUserId === scope)),
-    [auditEntries, scope]
+    () => auditEntries.filter(entry=>scopedTransactions.some(transaction=>transaction.id===entry.transactionId)),
+    [auditEntries, scopedTransactions]
   );
   const scopedRecurringExpenses = useMemo(
     () => (scope === "all" ? recurringExpenses : recurringExpenses.filter((item) => item.walletUserId === scope)),
@@ -50,10 +59,10 @@ export default function DashboardPage() {
   const balances = getBalanceByCurrency(scopedTransactions);
   const monthly = getMonthlySummary(scopedTransactions, currency);
   const savings = getSavingsSuggestion(monthly.income, monthly.expenses);
-  const walletSummaries = getWalletSummaries(scope === "all" ? transactions : scopedTransactions, visibleWalletUsers, currency);
+  const walletSummaries = getWalletSummaries(scopedTransactions, visibleWalletUsers, currency);
   const latest = getLatestTransactions(scopedTransactions, 6);
   const breakdown = getExpenseBreakdown(scopedTransactions, currency).slice(0, 6);
-  const scopeLabel = scope === "all" ? profile.groupName : walletUsers.find((user) => user.id === scope)?.name ?? "Carteira";
+  const scopeLabel = scope === "all" ? profile.role==="master"?profile.groupName:"Sua carteira" : visibleWalletUsers.find((user) => user.id === scope)?.name ?? "Carteira";
   const monthKey = getBusinessMonthKey();
   const hasRecurringExpensesDueSoon = scopedRecurringExpenses.some((item) => {
     if (item.status !== "active") {
@@ -116,12 +125,12 @@ export default function DashboardPage() {
           </div>
           <h1 className="mt-4 text-3xl font-semibold tracking-normal text-foreground">Visão geral</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Visão consolidada da sua carteira individual, com autoria das alterações.
+            Saldos e resultados incluem somente lançamentos confirmados pelo dono de cada carteira.
           </p>
         </div>
         <div className="w-full md:w-64">
           <Select value={scope} onChange={(event) => handleScopeChange(event.target.value)}>
-            <option value="all">Grupo completo</option>
+            <option value="all">{profile.role==="master"?"Grupo completo":"Minha carteira"}</option>
             {visibleWalletUsers.map((user) => (
               <option key={user.id} value={user.id}>
                 Carteira: {user.name}
@@ -130,6 +139,7 @@ export default function DashboardPage() {
           </Select>
         </div>
       </header>
+      {pendingCount>0&&<Link href="/notifications" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel px-5 py-4 text-sm"><span><strong>{pendingCount} {pendingCount===1?"lançamento aguarda":"lançamentos aguardam"} sua confirmação.</strong> Esses valores ainda não entram na dashboard.</span><span className="font-medium underline">Revisar notificações</span></Link>}
 
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         <MetricCard
@@ -141,13 +151,13 @@ export default function DashboardPage() {
         <MetricCard
           label="Entradas no mês"
           value={formatMoney(monthly.income, currency)}
-          detail="Total registrado no mês"
+          detail="Recebimentos confirmados no mês"
           icon={<ArrowUpCircle className="h-4 w-4" />}
         />
         <MetricCard
           label="Gastos no mês"
           value={formatMoney(monthly.expenses, currency)}
-          detail="Despesas registradas no mês"
+          detail="Despesas confirmadas no mês"
           icon={<ArrowDownCircle className="h-4 w-4" />}
         />
         <MetricCard
@@ -226,7 +236,7 @@ export default function DashboardPage() {
 
       <section>
         <div className="mb-4 flex items-center justify-between gap-4">
-          <h2 className="text-lg font-medium text-foreground">Últimas transações</h2>
+          <h2 className="text-lg font-medium text-foreground">Últimas transações confirmadas</h2>
           <Badge>{latest.length} registros</Badge>
         </div>
         <TransactionTable transactions={latest} showActions={false} emptyTitle="Nenhuma movimentação recente." />

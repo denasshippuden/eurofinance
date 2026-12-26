@@ -424,7 +424,7 @@ export default function ReceivablesPage() {
       await loadAll();
       setPaymentForm(null);
       clearSelection();
-      setMessage({ tone: "success", text: "Recebimento registrado e saldo atualizado." });
+      setMessage({ tone: "success", text: "Recebimento registrado e saldo do título atualizado. O destinatário confirma o valor nas notificações antes de ele entrar na dashboard." });
     } catch (error) {
       setMessage({ tone: "error", text: getReceivablesErrorMessage(error) });
     } finally {

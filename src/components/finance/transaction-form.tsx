@@ -146,11 +146,11 @@ export function TransactionForm({ type, editing, onCancelEdit, onSaved }: Transa
     try {
       if (editing) {
         await updateTransaction(editing.id, draft);
-        setMessage({ tone: "success", text: "Transação atualizada." });
+        setMessage({ tone: "success", text: "Transação atualizada. O dono da carteira precisa confirmá-la novamente nas notificações." });
       } else {
         await addTransaction(draft);
         setForm(createInitialState(profile.defaultCurrency, type, profile.appUserId));
-        setMessage({ tone: "success", text: "Transação registrada." });
+        setMessage({ tone: "success", text: "Transação registrada e enviada às notificações do dono da carteira para confirmação." });
       }
 
       onSaved?.();

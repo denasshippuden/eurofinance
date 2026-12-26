@@ -1,8 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { StarkAssistant } from "@/components/stark/stark-assistant";
-import { useAuth } from "@/components/providers/auth-provider";
+import { getConfirmedTransactions } from "@/lib/finance-confirmations";
 import { useFinance } from "@/components/providers/finance-provider";
 import { getBusinessMonthKey, getDueDateForMonth } from "@/lib/date-period";
 import { getMonthlySummary } from "@/lib/finance";
@@ -67,7 +66,6 @@ function hasRecurringExpenseDueSoon(monthKey: string, recurringExpenses: ReturnT
 }
 
 export function StarkProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
   const { profile, transactions, recurringExpenses } = useFinance();
   const repository = useRef<StarkRepository | null>(null);
   const scope = useMemo(() => ({ groupId: profile.groupId, userId: profile.appUserId }), [profile.appUserId, profile.groupId]);
@@ -77,7 +75,7 @@ export function StarkProvider({ children }: { children: React.ReactNode }) {
   const [activeTip, setActiveTip] = useState<StarkTip | null>(null);
   const monthKey = getBusinessMonthKey();
   const scopedTransactions = useMemo(
-    () => transactions.filter((transaction) => transaction.walletUserId === profile.appUserId),
+    () => getConfirmedTransactions(transactions).filter((transaction) => transaction.walletUserId === profile.appUserId),
     [profile.appUserId, transactions]
   );
   const scopedRecurringExpenses = useMemo(
@@ -296,7 +294,6 @@ export function StarkProvider({ children }: { children: React.ReactNode }) {
   return (
     <StarkContext.Provider value={value}>
       {children}
-      {user && storedState ? <StarkAssistant /> : null}
     </StarkContext.Provider>
   );
 }

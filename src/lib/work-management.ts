@@ -2,6 +2,7 @@ import type { Profile, UserRole, Currency } from "@/lib/types";
 import { getUsersByGroup } from "@/lib/users";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { createWorkEntryId, getWorkMinutes, getBelgiumDateKey, getBelgiumTimestamp, type WorkEntry } from "@/lib/work-hours";
+import { notifyFinanceChanged } from "@/lib/finance-confirmations";
 
 export interface WorkPerson { id: string; appUserId: string; name: string; role: UserRole; groupId: string }
 export interface WorkAssignment { managerId: string; workerId: string; groupId: string; canAdjust: boolean; canPay: boolean }
@@ -198,6 +199,7 @@ export async function recordWorkHourPayment(profile: Profile, entry: ManagedWork
   if (cloudMode()) {
     const { error } = await clientRequired().rpc("record_work_hour_payment",{p_request_id:input.requestId,p_id:entry.id,p_expected_updated_at:entry.updatedAt,p_expected_amount:input.amount,p_currency:input.currency,p_paid_on:input.paidOn,p_method:input.method.trim(),p_reference:input.reference.trim()});
     if (error) throw new Error(error.message);
+    notifyFinanceChanged();
     return;
   }
   const ledger = readLedger(profile), {current,person} = currentEntry(profile,ledger,entry,"pay");
@@ -212,4 +214,5 @@ export async function recordWorkHourPayment(profile: Profile, entry: ManagedWork
   ledger.payments.push(payment);
   ledger.audit.push(auditRow(profile,person.id,"payment_recorded",{workEntryId:entry.id,afterData:payment}));
   commit(profile,ledger);
+  notifyFinanceChanged();
 }

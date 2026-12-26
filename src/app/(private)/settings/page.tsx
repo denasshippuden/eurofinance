@@ -56,8 +56,8 @@ export default function SettingsPage() {
       return;
     }
 
-    await resetDemoData();
-    setMessage({ tone: "success", text: "Dados demonstrativos restaurados." });
+    try {await resetDemoData();setMessage({ tone: "success", text: "Dados demonstrativos restaurados." });}
+    catch(error){setMessage({tone:"error",text:error instanceof Error?error.message:"Não foi possível restaurar os dados."});}
   }
 
   return (
@@ -130,7 +130,7 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        {process.env.NEXT_PUBLIC_DATA_SOURCE!=="supabase"&&<Card>
           <CardHeader>
             <CardTitle>Ambiente local</CardTitle>
           </CardHeader>
@@ -143,7 +143,7 @@ export default function SettingsPage() {
               Restaurar dados demo
             </Button>
           </CardContent>
-        </Card>
+        </Card>}
       </section>
       <SecuritySettings />
     </div>

@@ -13,6 +13,7 @@ import {
   type ReceivableStatus
 } from "@/lib/employers";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { notifyFinanceChanged } from "@/lib/finance-confirmations";
 
 type EmployerRow = {
   id: string;
@@ -89,6 +90,7 @@ function readLocalLedger(profile: Profile): LocalLedger {
 function writeLocalLedger(profile: Profile, ledger: LocalLedger) {
   // One storage write commits titles, payments and allocations together.
   window.localStorage.setItem(`financeos:ledger:${profile.groupId}`, JSON.stringify(ledger));
+  notifyFinanceChanged();
 }
 
 export async function settleReceivables(profile: Profile, useSupabase: boolean, targets: Receivable[], amount: number, receivedAt: string, notes: string) {
@@ -111,6 +113,7 @@ export async function settleReceivables(profile: Profile, useSupabase: boolean, 
       p_items: allocations.map((item) => ({ receivable_id: item.receivableId, applied_amount: item.appliedAmount, expected_received_amount: item.expectedReceivedAmount, expected_amount: item.expectedAmount }))
     });
     if (error) throw new Error(error.message.includes("record_receivable_payment") ? "O banco precisa da atualização de recebimentos antes de registrar pagamentos. Nenhuma baixa foi feita." : error.message);
+    notifyFinanceChanged();
     return;
   }
   const commitLocal = () => {

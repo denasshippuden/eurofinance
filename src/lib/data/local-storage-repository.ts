@@ -4,7 +4,8 @@ import { getDueDateForMonth } from "@/lib/date-period";
 import { filterTransactions } from "@/lib/finance";
 import type { AuditEntry, FinanceSnapshot, Profile, RecurringExpense, RecurringExpenseDraft, Transaction, TransactionDraft } from "@/lib/types";
 import type { AuthUser } from "@/lib/auth";
-import { getWalletUserName } from "@/lib/users";
+import { getUsersByGroup, getWalletUserName } from "@/lib/users";
+import { getConfirmationStatus, importLocalReceiptTransactions, isValidConfirmationTransaction } from "@/lib/finance-confirmations";
 
 function getStorageKey(actor: AuthUser) {
   return `financeos:snapshot:${actor.groupId}`;
@@ -42,19 +43,21 @@ function getStoredSnapshot(actor: AuthUser): FinanceSnapshot {
   if (!stored) {
     const initial = createMockSnapshot(actor);
     window.localStorage.setItem(storageKey, JSON.stringify(initial));
-    return initial;
+    return getStoredSnapshot(actor);
   }
 
+  let snapshot: FinanceSnapshot;
   try {
-    const snapshot = JSON.parse(stored) as FinanceSnapshot;
+    snapshot = JSON.parse(stored) as FinanceSnapshot;
 
     if (!snapshot.profile?.groupId || !snapshot.walletUsers || !snapshot.auditEntries) {
-      const initial = createMockSnapshot(actor);
-      window.localStorage.setItem(storageKey, JSON.stringify(initial));
-      return initial;
+      throw new Error("Dados locais inválidos.");
     }
 
-    return {
+  } catch {
+    throw new Error("Não foi possível ler os dados locais. Os registros originais foram preservados.");
+  }
+  const normalized: FinanceSnapshot = {
       ...snapshot,
       recurringExpenses: snapshot.recurringExpenses ?? [],
       profile: {
@@ -68,11 +71,11 @@ function getStoredSnapshot(actor: AuthUser): FinanceSnapshot {
         role: actor.role
       }
     };
-  } catch {
-    const initial = createMockSnapshot(actor);
-    window.localStorage.setItem(storageKey, JSON.stringify(initial));
-    return initial;
-  }
+  const people=getUsersByGroup(actor.groupId);
+  if(!people.some((person)=>person.id===actor.id))people.push(actor);
+  const imported=importLocalReceiptTransactions(normalized,people,(key)=>window.localStorage.getItem(key));
+  if(imported.length){normalized.transactions=[...imported,...normalized.transactions];persist(actor,normalized);}
+  return normalized;
 }
 
 function persist(actor: AuthUser, snapshot: FinanceSnapshot) {
@@ -105,7 +108,8 @@ export function createLocalStorageRepository(actor: AuthUser): FinanceRepository
         updatedByUserId: actor.id,
         updatedByName: actor.name,
         createdAt: now,
-        updatedAt: now
+        updatedAt: now,
+        confirmationStatus: "pending", confirmationRevision: 1
       };
       const auditEntry = createAuditEntry(actor, transaction, "created");
       const next = {
@@ -131,7 +135,9 @@ export function createLocalStorageRepository(actor: AuthUser): FinanceRepository
           walletUserName: input.walletUserName || getWalletUserName(input.walletUserId),
           updatedByUserId: actor.id,
           updatedByName: actor.name,
-          updatedAt: new Date().toISOString()
+          updatedAt: new Date().toISOString(),
+          confirmationRevision:(transaction.confirmationRevision??1)+1,
+          confirmationStatus:"pending",confirmationDecidedAt:undefined,confirmationDecidedBy:undefined
         };
         return updated;
       });
@@ -139,6 +145,7 @@ export function createLocalStorageRepository(actor: AuthUser): FinanceRepository
       if (!updated) {
         throw new Error("Transação não encontrada.");
       }
+      if(updated.originKind)throw new Error("Este recebimento vem de outro módulo e não pode ser editado aqui.");
 
       const auditEntry = createAuditEntry(actor, updated, "updated");
       persist(actor, { ...snapshot, transactions, auditEntries: [auditEntry, ...snapshot.auditEntries] });
@@ -152,6 +159,7 @@ export function createLocalStorageRepository(actor: AuthUser): FinanceRepository
       if (!transaction) {
         throw new Error("Transação não encontrada.");
       }
+      if(transaction.originKind)throw new Error("Este recebimento deve ser revisado nas notificações, sem excluir sua origem.");
 
       const auditEntry = createAuditEntry(actor, transaction, "deleted");
       persist(actor, {
@@ -160,6 +168,29 @@ export function createLocalStorageRepository(actor: AuthUser): FinanceRepository
         auditEntries: [auditEntry, ...snapshot.auditEntries]
       });
       return auditEntry;
+    },
+
+    async decideTransaction(id, revision, decision) {
+      const snapshot=getStoredSnapshot(actor);
+      const transaction=snapshot.transactions.find((item)=>item.id===id);
+      if(!transaction || transaction.groupId!==actor.groupId || transaction.walletUserId!==actor.id)throw new Error("Somente o dono da carteira pode confirmar este lançamento.");
+      if(!["confirmed","rejected"].includes(decision) || (transaction.confirmationRevision??1)!==revision)throw new Error("O lançamento mudou. Atualize as notificações antes de decidir.");
+      if(decision==="confirmed"&&!isValidConfirmationTransaction(transaction))throw new Error("Confira o valor, a moeda e a data antes de confirmar este lançamento.");
+      const status=getConfirmationStatus(transaction);
+      if(status===decision)return transaction;
+      if(status!=="pending")throw new Error("Este lançamento já foi revisado.");
+      const updated:Transaction={...transaction,confirmationStatus:decision,confirmationDecidedAt:new Date().toISOString(),confirmationDecidedBy:actor.id};
+      persist(actor,{...snapshot,transactions:snapshot.transactions.map((item)=>item.id===id?updated:item),confirmationHistory:[...(snapshot.confirmationHistory??[]),{transactionId:id,revision,decision,actorUserId:actor.id,decidedAt:updated.confirmationDecidedAt!,snapshot:transaction}]});
+      return updated;
+    },
+
+    async reopenTransaction(id,revision) {
+      const snapshot=getStoredSnapshot(actor),item=snapshot.transactions.find(row=>row.id===id);
+      if(!item||item.walletUserId!==actor.id||item.groupId!==actor.groupId)throw new Error("Somente o dono da carteira pode reabrir este lançamento.");
+      if((item.confirmationRevision??1)!==revision)throw new Error("O lançamento mudou. Atualize as notificações.");
+      if(getConfirmationStatus(item)==="pending")return item;
+      const updated:Transaction={...item,confirmationStatus:"pending",confirmationRevision:revision+1,confirmationDecidedAt:undefined,confirmationDecidedBy:undefined,updatedAt:new Date().toISOString()};
+      persist(actor,{...snapshot,transactions:snapshot.transactions.map(row=>row.id===id?updated:row)});return updated;
     },
 
     async listRecurringExpenses(status = "all") {
@@ -270,7 +301,8 @@ export function createLocalStorageRepository(actor: AuthUser): FinanceRepository
           updatedByUserId: actor.id,
           updatedByName: actor.name,
           createdAt: now,
-          updatedAt: now
+          updatedAt: now,
+          confirmationStatus: "pending", confirmationRevision: 1
         };
         generated.push(transaction);
         existingKeys.add(key);

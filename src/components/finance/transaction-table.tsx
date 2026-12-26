@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { useFinance } from "@/components/providers/finance-provider";
 import { cn, formatDate, formatMoney } from "@/lib/format";
 import type { Transaction } from "@/lib/types";
+import { getConfirmationStatus } from "@/lib/finance-confirmations";
 
 interface TransactionTableProps {
   transactions: Transaction[];
@@ -63,13 +64,14 @@ export function TransactionTable({
           </thead>
           <tbody>
             {transactions.map((transaction) => {
-              const canManageTransaction = profile.role === "master" || transaction.walletUserId === profile.appUserId;
+              const canManageTransaction = !transaction.originKind && (profile.role === "master" || transaction.walletUserId === profile.appUserId);
 
               return (
                   <tr key={transaction.id} className="border-t border-border">
                     <td className="whitespace-nowrap px-4 py-4 text-muted">{formatDate(transaction.date)}</td>
                     <td className="px-4 py-4">
                       <p className="font-medium text-foreground">{transaction.description}</p>
+                      <p className="mt-1 text-xs text-muted">{getConfirmationStatus(transaction)==="confirmed"?"Confirmado pelo dono da carteira":getConfirmationStatus(transaction)==="rejected"?"Recusado · fora da dashboard":"Aguardando confirmação · fora da dashboard"}</p>
                       <p className="mt-1 max-w-md truncate text-xs text-muted">
                         Carteira: {transaction.walletUserName} · Alterado por: {transaction.updatedByName}
                       </p>

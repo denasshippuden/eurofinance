@@ -11,6 +11,7 @@ export type UserRole = "master" | "manager" | "member";
 export type AuditAction = "created" | "updated" | "deleted";
 export type RecurringExpenseStatus = "active" | "paused";
 export type RecurringGenerationSource = "manual" | "automatic";
+export type ConfirmationStatus = "pending" | "confirmed" | "rejected";
 
 export interface FinanceGroup {
   id: string;
@@ -74,6 +75,13 @@ export interface Transaction {
   updatedByName: string;
   createdAt: string;
   updatedAt: string;
+  confirmationRevision?: number;
+  confirmationStatus?: ConfirmationStatus;
+  confirmationDecidedAt?: string;
+  confirmationDecidedBy?: string;
+  originKind?: "receivable_payment" | "work_payment";
+  originId?: string;
+  originItemId?: string;
 }
 
 export type TransactionDraft = Omit<
@@ -87,6 +95,13 @@ export type TransactionDraft = Omit<
   | "updatedByName"
   | "createdAt"
   | "updatedAt"
+  | "confirmationRevision"
+  | "confirmationStatus"
+  | "confirmationDecidedAt"
+  | "confirmationDecidedBy"
+  | "originKind"
+  | "originId"
+  | "originItemId"
 >;
 
 export interface AuditEntry {
@@ -108,6 +123,7 @@ export interface FinanceSnapshot {
   categories: Category[];
   auditEntries: AuditEntry[];
   recurringExpenses: RecurringExpense[];
+  confirmationHistory?: {transactionId:string;revision:number;decision:"confirmed"|"rejected";actorUserId:string;decidedAt:string;snapshot:Transaction}[];
 }
 
 export interface TransactionFilters {

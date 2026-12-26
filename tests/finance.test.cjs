@@ -13,6 +13,7 @@ function load(file) {
   const localRequire = (name) => {
     if (name.endsWith('supabase/client')) return { getSupabaseBrowserClient: () => client };
     if (name === '@/lib/employers') return load('src/lib/employers.ts');
+    if (name === '@/lib/finance-confirmations') return load('src/lib/finance-confirmations.ts');
     return require(name);
   };
   new Function('require', 'module', 'exports', code)(localRequire, module, module.exports);

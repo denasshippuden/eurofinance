@@ -16,6 +16,7 @@ import type { UserRole } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/providers/auth-provider";
 import { useFinance } from "@/components/providers/finance-provider";
+import { NotificationBell } from "@/components/finance/notification-bell";
 
 interface NavigationItem {
   href: string;
@@ -191,7 +192,7 @@ export function AppSidebar() {
     </aside>
 
     <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur lg:hidden">
-      <div className="flex items-center justify-between gap-4 px-4 py-3"><Link href="/dashboard" className="text-sm font-semibold">{APP_NAME}</Link><span className="min-w-0 flex-1 truncate text-sm text-muted">{currentPage?.label}</span><Button variant="ghost" size="icon" onClick={() => setMobileOpen((current) => !current)} aria-label={mobileOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={mobileOpen} aria-controls="mobile-navigation">{mobileOpen ? <X aria-hidden="true" className="h-5 w-5" /> : <Menu aria-hidden="true" className="h-5 w-5" />}</Button></div>
+      <div className="flex items-center justify-between gap-3 px-4 py-3"><Link href="/dashboard" className="text-sm font-semibold">{APP_NAME}</Link><span className="min-w-0 flex-1 truncate text-sm text-muted">{pathname==="/notifications"?"Notificações":currentPage?.label}</span><NotificationBell/><Button variant="ghost" size="icon" onClick={() => setMobileOpen((current) => !current)} aria-label={mobileOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={mobileOpen} aria-controls="mobile-navigation">{mobileOpen ? <X aria-hidden="true" className="h-5 w-5" /> : <Menu aria-hidden="true" className="h-5 w-5" />}</Button></div>
       <div id="mobile-navigation" hidden={!mobileOpen} className="max-h-[calc(100dvh-64px)] overflow-y-auto overscroll-contain border-t border-border">
         <nav aria-label="Menu principal no celular" className="p-3">{renderNavigation("mobile", () => setMobileOpen(false))}</nav>
         <div className="border-t border-border p-3">{renderAccount(() => setMobileOpen(false))}</div>
