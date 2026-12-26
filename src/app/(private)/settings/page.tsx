@@ -11,6 +11,7 @@ import { Select } from "@/components/ui/select";
 import { currencyOptions } from "@/lib/constants";
 import { cn } from "@/lib/format";
 import { useFinance } from "@/components/providers/finance-provider";
+import { SecuritySettings } from "@/components/security/security-settings";
 import type { Currency, ThemePreference } from "@/lib/types";
 
 const themeOptions: Array<{ value: ThemePreference; label: string; description: string; icon: typeof Moon }> = [
@@ -144,6 +145,7 @@ export default function SettingsPage() {
           </CardContent>
         </Card>
       </section>
+      <SecuritySettings />
     </div>
   );
 }

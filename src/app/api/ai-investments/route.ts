@@ -1,18 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import OpenAI from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
-import { createClient } from "@supabase/supabase-js";
-import { AUTH_COOKIE, AUTH_USER_COOKIE, type AuthUser } from "@/lib/auth";
+import { AUTH_COOKIE, AUTH_USER_COOKIE } from "@/lib/auth";
 import { aiFinancialAnalysisSchema, aiFinancialSummarySchema } from "@/lib/ai-financial-analysis";
 import { resolveAppUser } from "@/lib/users";
-import { loadSupabaseAuthUser } from "@/lib/supabase/profile";
+import { limitedJson, recordSecurityEvent, requestBudget, RequestBodyError, verifyRequestActor } from "@/lib/server/security";
 
 export const runtime = "nodejs";
 
 const defaultModel = "gpt-5.1";
-const authProviderEnvKey = ["NEXT", "PUBLIC", "AUTH", "PROVIDER"].join("_");
-const supabaseUrlEnvKey = ["NEXT", "PUBLIC", "SUPABASE", "URL"].join("_");
-const supabaseAnonKeyEnvKey = ["NEXT", "PUBLIC", "SUPABASE", "ANON", "KEY"].join("_");
 
 const systemPrompt = `
 Voce e um assistente financeiro educacional para o EuroAP.
@@ -31,7 +27,7 @@ Inclua obrigatoriamente um disclaimer financeiro claro no campo disclaimer.
 `.trim();
 
 function jsonError(status: number, message: string) {
-  return NextResponse.json({ error: message }, { status });
+  return NextResponse.json({ error: message }, { status, headers:{"Cache-Control":"private, no-store"} });
 }
 
 function decodeCookieValue(value: string | undefined) {
@@ -47,67 +43,37 @@ function decodeCookieValue(value: string | undefined) {
 }
 
 function getLocalAuthUser(request: NextRequest) {
-  const hasSession = Boolean(request.cookies.get(AUTH_COOKIE)?.value);
+  if(process.env.NODE_ENV === "production" || process.env.NEXT_PUBLIC_AUTH_PROVIDER === "supabase") return null;
+  const hasSession = request.cookies.get(AUTH_COOKIE)?.value === "active";
 
   if (!hasSession) {
     return null;
   }
 
-  const email = decodeCookieValue(request.cookies.get(AUTH_USER_COOKIE)?.value) ?? "admin@financeos.local";
-  return resolveAppUser(email);
-}
-
-async function getSupabaseAuthUser(request: NextRequest) {
-  const authorization = request.headers.get("authorization");
-  const token = authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length).trim() : undefined;
-  const supabaseUrl = process.env[supabaseUrlEnvKey];
-  const supabaseAnonKey = process.env[supabaseAnonKeyEnvKey];
-
-  if (!token || !supabaseUrl || !supabaseAnonKey) {
-    return null;
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false
-    }
-  });
-  const { data, error } = await supabase.auth.getUser(token);
-
-  if (error || !data.user?.email) {
-    return null;
-  }
-
-  return loadSupabaseAuthUser(supabase, data.user).catch(() => null);
-}
-
-async function getAuthenticatedUser(request: NextRequest): Promise<AuthUser | null> {
-  if (process.env[authProviderEnvKey] === "supabase") {
-    return getSupabaseAuthUser(request);
-  }
-
-  return getLocalAuthUser(request);
+  const email = decodeCookieValue(request.cookies.get(AUTH_USER_COOKIE)?.value);
+  return email ? resolveAppUser(email) : null;
 }
 
 export async function POST(request: NextRequest) {
-  const user = await getAuthenticatedUser(request);
+  const actor = await verifyRequestActor(request);
+  const user = actor?.profile ?? getLocalAuthUser(request);
 
   if (!user) {
+    await recordSecurityEvent(request,null,"api_denied","failure","/api/ai-investments");
     return jsonError(401, "Sessao invalida.");
   }
 
   if (user.role !== "master") {
+    await recordSecurityEvent(request,actor,"api_denied","failure","/api/ai-investments");
     return jsonError(403, "Acesso nao autorizado.");
   }
 
   let rawBody: unknown;
 
   try {
-    rawBody = await request.json();
-  } catch {
-    return jsonError(400, "Solicitacao invalida.");
+    rawBody = await limitedJson(request,16384);
+  } catch(error) {
+    return jsonError(error instanceof RequestBodyError?error.status:400, "Solicitacao invalida.");
   }
 
   const body = aiFinancialSummarySchema.safeParse(rawBody);
@@ -115,6 +81,12 @@ export async function POST(request: NextRequest) {
   if (!body.success) {
     return jsonError(400, "Solicitacao invalida.");
   }
+  try {
+    if(!await requestBudget(request,"ai",actor??undefined)) {
+      await recordSecurityEvent(request,actor,"rate_limited","failure","/api/ai-investments");
+      return jsonError(429,"Limite de análises atingido. Aguarde um minuto.");
+    }
+  } catch {return jsonError(503,"Proteção do serviço temporariamente indisponível.");}
 
   const apiKey = process.env.OPENAI_API_KEY;
 
@@ -126,6 +98,7 @@ export async function POST(request: NextRequest) {
   const model = process.env.OPENAI_MODEL?.trim() || defaultModel;
 
   try {
+    await recordSecurityEvent(request,actor,"ai_requested","info","/api/ai-investments");
     const response = await openai.responses.parse({
       model,
       instructions: systemPrompt,
@@ -144,12 +117,15 @@ export async function POST(request: NextRequest) {
     });
 
     if (!response.output_parsed) {
+      await recordSecurityEvent(request,actor,"ai_failed","failure","/api/ai-investments");
       return jsonError(500, "Nao foi possivel gerar a analise.");
     }
 
-    return NextResponse.json({ analysis: response.output_parsed });
+    await recordSecurityEvent(request,actor,"ai_completed","success","/api/ai-investments");
+    return NextResponse.json({ analysis: response.output_parsed },{headers:{"Cache-Control":"private, no-store"}});
   } catch (error) {
-    console.error("AI financial analysis failed", error);
+    console.error("AI financial analysis failed", {status:error instanceof OpenAI.APIError?error.status:undefined});
+    await recordSecurityEvent(request,actor,"ai_failed","failure","/api/ai-investments");
     return jsonError(500, "Nao foi possivel gerar a analise.");
   }
 }

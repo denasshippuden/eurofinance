@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { AUTH_COOKIE, AUTH_STORAGE_KEY, AUTH_USER_COOKIE, type AuthUser, getAuthProvider } from "@/lib/auth";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { resolveAppUser } from "@/lib/users";
-import { loadSupabaseAuthUser, missingProfileMessage } from "@/lib/supabase/profile";
+import { loadSupabaseAuthUser } from "@/lib/supabase/profile";
 
 interface LoginResult {
   ok: boolean;
@@ -24,9 +24,9 @@ function setSessionCookie(user?: Pick<AuthUser, "email">) {
   const secure = typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : "";
   document.cookie = `${AUTH_COOKIE}=active; Path=/; Max-Age=2592000; SameSite=Lax${secure}`;
 
-  if (user?.email) {
+  if (getAuthProvider() === "local" && user?.email) {
     document.cookie = `${AUTH_USER_COOKIE}=${encodeURIComponent(user.email)}; Path=/; Max-Age=2592000; SameSite=Lax${secure}`;
-  }
+  } else document.cookie = `${AUTH_USER_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }
 
 function clearSessionCookie() {
@@ -144,25 +144,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return { ok: false, message: "Configure as variáveis do Supabase para entrar." };
           }
 
-          const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-
-          if (error || !data.user?.email) {
-            return { ok: false, message: error?.message ?? "Não foi possível entrar." };
-          }
-
-          let signedUser: AuthUser | null;
-          try {
-            signedUser = await loadSupabaseAuthUser(supabase, data.user);
-          } catch {
-            await supabase.auth.signOut({ scope: "local" });
-            return { ok: false, message: "Não foi possível consultar seu perfil. Tente novamente." };
-          }
-          if (!signedUser) {
-            await supabase.auth.signOut({ scope: "local" });
-            return { ok: false, message: missingProfileMessage };
-          }
-          setUser(signedUser);
-          setSessionCookie(signedUser);
+          const response = await fetch("/api/auth/login", {
+            method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({email,password}),
+            cache:"no-store", signal:AbortSignal.timeout(45000)
+          });
+          const result = await response.json() as {error?:string;user?:AuthUser;session?:{access_token:string;refresh_token:string}};
+          if(!response.ok || !result.user || !result.session)return {ok:false,message:result.error??"Não foi possível entrar."};
+          const {error} = await supabase.auth.setSession(result.session);
+          if(error)return {ok:false,message:"Não foi possível iniciar a sessão. Tente novamente."};
+          setUser(result.user);
+          setSessionCookie(result.user);
           return { ok: true };
         }
 
@@ -174,7 +165,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
       async logout() {
         if (authProvider === "supabase") {
-          await getSupabaseBrowserClient()?.auth.signOut();
+          const client=getSupabaseBrowserClient();
+          if(client) {
+            const session=await client.auth.getSession();
+            const token=session.data.session?.access_token;
+            if(token) await fetch("/api/security-events",{method:"POST",headers:{Authorization:`Bearer ${token}`},cache:"no-store",signal:AbortSignal.timeout(2000)}).catch(() => undefined);
+            const {error}=await client.auth.signOut();
+            if(error)throw new Error("Não foi possível encerrar a sessão. Tente novamente.");
+          }
         }
 
         window.localStorage.removeItem(AUTH_STORAGE_KEY);

@@ -62,6 +62,7 @@ export default function LoginPage() {
           <p className="mt-3 text-sm leading-6 text-muted">
             Entre com email e senha para acessar seu painel financeiro.
           </p>
+          {!isLocalAuth && <p className="mt-3 text-xs leading-5 text-muted">Quando ativada, a auditoria de segurança da aplicação registra acessos, IP e navegador por 30 dias. Senhas, cookies e tokens não integram esse histórico.</p>}
         </div>
 
         <Card>

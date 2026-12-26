@@ -112,7 +112,8 @@ declare
     'finance_groups', 'profiles', 'categories', 'transactions', 'audit_entries',
     'time_entries', 'receivables', 'employers', 'payments', 'payment_items',
     'recurring_expenses', 'recurring_expense_instances', 'refunds',
-    'work_manager_assignments', 'work_hour_audit', 'work_hour_payments'
+    'work_manager_assignments', 'work_hour_audit', 'work_hour_payments',
+    'security_events', 'security_rate_limits'
   ];
   candidate record;
   unsafe_default record;
